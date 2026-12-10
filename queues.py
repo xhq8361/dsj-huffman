@@ -1,0 +1,209 @@
+
+"""三种优先队列的数据结构实现。"""
+
+from dataclasses import dataclass
+from typing import Generic, TypeVar, Protocol, Self
+
+
+class Comparable(Protocol):
+    """定义队列元素需要支持的比较操作。"""
+
+    def __lt__(self, other: Self, /) -> bool:
+        """判断当前元素是否小于另一个元素。"""
+        ...
+
+
+T = TypeVar("T", bound=Comparable)
+
+
+class UnsortedListQueue(Generic[T]):
+    """基于无序顺序表的优先队列。"""
+
+    def __init__(self) -> None:
+        """初始化空顺序表。"""
+        self._items: list[T] = []
+
+    def __len__(self) -> int:
+        """返回队列中的元素数量。"""
+        return len(self._items)
+
+    def push(self, item: T) -> None:
+        """将元素插入队列末尾。"""
+        self._items.append(item)
+
+    def _min_index(self) -> int:
+        """返回最小元素下标，空队列引发 IndexError。"""
+        if not self._items:
+            raise IndexError("优先队列为空")
+
+        min_index = 0
+
+        for i in range(1, len(self._items)):
+            if self._items[i] < self._items[min_index]:
+                min_index = i
+
+        return min_index
+
+    def peek(self) -> T:
+        """返回最小元素但不删除，空队列引发 IndexError。"""
+        return self._items[self._min_index()]
+
+    def pop(self) -> T:
+        """删除并返回最小元素，空队列引发 IndexError。"""
+        index = self._min_index()
+        result = self._items[index]
+
+        # 顺序无需保持，因此用末尾元素填补空位，
+        # 避免删除中间元素时产生大量移动操作。
+        self._items[index] = self._items[-1]
+        self._items.pop()
+
+        return result
+
+
+@dataclass
+class _LinkNode(Generic[T]):
+    """单链表内部节点。"""
+
+    value: T
+    next: "_LinkNode[T] | None" = None
+
+
+class SortedLinkedQueue(Generic[T]):
+    """基于有序单链表的优先队列。"""
+
+    def __init__(self) -> None:
+        """初始化空链表和长度计数器。"""
+        self._head: _LinkNode[T] | None = None
+        self._size: int = 0
+
+    def __len__(self) -> int:
+        """返回队列中的元素数量。"""
+        return self._size
+
+    def push(self, item: T) -> None:
+        """按照优先级插入元素，保持链表升序。"""
+        node = _LinkNode(item)
+
+        if self._head is None or item < self._head.value:
+            node.next = self._head
+            self._head = node
+        else:
+            current = self._head
+
+            # 相等元素插入已有相等元素之后，
+            # 避免改变链表中同优先级元素的先后关系。
+            while (
+                current.next is not None
+                and not item < current.next.value
+            ):
+                current = current.next
+
+            node.next = current.next
+            current.next = node
+
+        self._size += 1
+
+    def peek(self) -> T:
+        """返回头节点的值，空队列引发 IndexError。"""
+        if self._head is None:
+            raise IndexError("优先队列为空")
+
+        return self._head.value
+
+    def pop(self) -> T:
+        """删除并返回头节点的值，空队列引发 IndexError。"""
+        if self._head is None:
+            raise IndexError("优先队列为空")
+
+        result = self._head.value
+        self._head = self._head.next
+        self._size -= 1
+
+        return result
+
+
+class MinHeapQueue(Generic[T]):
+    """基于完全二叉树的手写最小堆优先队列。"""
+
+    def __init__(self) -> None:
+        """初始化空堆。"""
+        self._items: list[T] = []
+
+    def __len__(self) -> int:
+        """返回堆中的元素数量。"""
+        return len(self._items)
+
+    def push(self, item: T) -> None:
+        """插入元素并通过上浮恢复堆性质。"""
+        self._items.append(item)
+        self._sift_up(len(self._items) - 1)
+
+    def peek(self) -> T:
+        """返回堆顶元素，空堆引发 IndexError。"""
+        if not self._items:
+            raise IndexError("优先队列为空")
+
+        return self._items[0]
+
+    def pop(self) -> T:
+        """删除堆顶并通过下沉恢复堆性质。"""
+        if not self._items:
+            raise IndexError("优先队列为空")
+
+        result = self._items[0]
+        last = self._items.pop()
+
+        # 使用最后一个元素替换堆顶，
+        # 保证删除后依然满足完全二叉树结构。
+        if self._items:
+            self._items[0] = last
+            self._sift_down(0)
+
+        return result
+
+    def _sift_up(self, index: int) -> None:
+        """将指定节点上浮至满足最小堆性质的位置。"""
+        while index > 0:
+            parent = (index - 1) // 2
+
+            if not self._items[index] < self._items[parent]:
+                break
+
+            self._items[index], self._items[parent] = (
+                self._items[parent],
+                self._items[index],
+            )
+
+            index = parent
+
+    def _sift_down(self, index: int) -> None:
+        """将指定节点下沉至满足最小堆性质的位置。"""
+        size = len(self._items)
+
+        while True:
+            left = 2 * index + 1
+            right = 2 * index + 2
+            smallest = index
+
+            if (
+                left < size
+                and self._items[left] < self._items[smallest]
+            ):
+                smallest = left
+
+            if (
+                right < size
+                and self._items[right] < self._items[smallest]
+            ):
+                smallest = right
+
+            if smallest == index:
+                break
+
+            self._items[index], self._items[smallest] = (
+                self._items[smallest],
+                self._items[index],
+            )
+
+            index = smallest
