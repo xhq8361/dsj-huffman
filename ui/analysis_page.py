@@ -2,6 +2,7 @@
 """哈夫曼编码分析页面。"""
 
 import csv
+
 from collections import Counter
 from dataclasses import dataclass
 from math import log2
@@ -9,6 +10,7 @@ from pathlib import Path
 from time import perf_counter_ns
 
 from PySide6.QtCore import Qt, QThread, Signal, Slot
+
 from PySide6.QtWidgets import (
     QWidget,
     QLabel,
@@ -26,6 +28,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QMessageBox,
     QProgressBar,
+    QSplitter,
+    QSizePolicy,
 )
 
 from main import read_text
@@ -33,9 +37,12 @@ from codfile import read_cod
 from huffman import build_tree, build_codes
 
 
+# ==================== 数据结构 ====================
+
+
 @dataclass(frozen=True)
 class SymbolInfo:
-    """保存单个字节符号的编码分析结果。"""
+    """单个字节符号的编码分析结果。"""
 
     symbol: int
     frequency: int
@@ -46,7 +53,7 @@ class SymbolInfo:
 
 @dataclass(frozen=True)
 class AnalysisResult:
-    """保存一次完整的哈夫曼编码分析结果。"""
+    """一次完整的哈夫曼编码分析结果。"""
 
     source: str
     total: int
@@ -58,6 +65,9 @@ class AnalysisResult:
     encoded_bits: int
     tree_ms: float
     rows: tuple[SymbolInfo, ...]
+
+
+# ==================== 编码分析 ====================
 
 
 def display_symbol(symbol: int) -> str:
@@ -77,7 +87,6 @@ def display_symbol(symbol: int) -> str:
     if 33 <= symbol <= 126:
         return chr(symbol)
 
-    # 中文等多字节字符不能将单个 UTF-8 字节直接显示为汉字。
     return f"0x{symbol:02X}"
 
 
@@ -85,26 +94,34 @@ def analyze_file(
     source: Path,
     queue_type: str = "heap",
 ) -> AnalysisResult:
-    """读取频率信息并计算哈夫曼编码相关统计指标。"""
+    """读取频率信息并计算哈夫曼编码统计指标。"""
 
     suffix = source.suffix.lower()
 
     if suffix == ".txt":
-        freqs = dict(Counter(read_text(source)))
+
+        freqs = dict(
+            Counter(read_text(source))
+        )
 
     elif suffix == ".cod":
-        # 分析编码结构只需要频率表，无须完整解压文件。
-        cod = read_cod(source)
-        freqs = cod.freqs
+
+        freqs = read_cod(source).freqs
 
     else:
-        raise ValueError("仅支持 TXT 和 COD 文件")
+
+        raise ValueError(
+            "仅支持 TXT 和 COD 文件"
+        )
 
     total = sum(freqs.values())
 
     start = perf_counter_ns()
 
-    root = build_tree(freqs, queue_type)
+    root = build_tree(
+        freqs,
+        queue_type,
+    )
 
     tree_ms = (
         perf_counter_ns() - start
@@ -118,11 +135,17 @@ def analyze_file(
     encoded_bits = 0
 
     for symbol, frequency in freqs.items():
+
         probability = frequency / total
+
         code = codes[symbol]
+
         length = len(code)
 
-        entropy -= probability * log2(probability)
+        entropy -= (
+            probability * log2(probability)
+        )
+
         encoded_bits += frequency * length
 
         rows.append(
@@ -147,14 +170,14 @@ def analyze_file(
         else 0.0
     )
 
-    # 单叶节点的树路径长度为零，但实际编码约定使用一位 0。
+    # 单符号树的 WPL 为 0，
+    # 实际编码按格式约定使用一位 0。
     weighted_path_length = (
         encoded_bits
         if len(freqs) > 1
         else 0
     )
 
-    # 默认按频率降序排列，频率相同时按字节值升序排列。
     rows.sort(
         key=lambda row: (
             -row.frequency,
@@ -176,8 +199,11 @@ def analyze_file(
     )
 
 
+# ==================== 后台线程 ====================
+
+
 class AnalysisWorker(QThread):
-    """在后台执行编码分析，避免阻塞图形界面。"""
+    """在后台执行编码分析。"""
 
     succeeded = Signal(object)
     failed = Signal(str)
@@ -187,16 +213,17 @@ class AnalysisWorker(QThread):
         source: Path,
         queue_type: str,
     ) -> None:
-        """初始化分析任务参数。"""
+
         super().__init__()
 
         self.source = source
         self.queue_type = queue_type
 
     def run(self) -> None:
-        """执行分析，通过信号返回结果或异常。"""
+        """执行分析并返回结果。"""
 
         try:
+
             result = analyze_file(
                 self.source,
                 self.queue_type,
@@ -205,31 +232,59 @@ class AnalysisWorker(QThread):
             self.succeeded.emit(result)
 
         except Exception as error:
+
             self.failed.emit(str(error))
 
 
+# ==================== 分析页面 ====================
+
+
 class AnalysisPage(QWidget):
-    """编码频率表及理论统计指标展示页面。"""
+    """编码频率表与理论统计指标展示页面。"""
 
     busy_changed = Signal(bool)
 
     def __init__(self) -> None:
-        """初始化分析页面及任务状态。"""
 
         super().__init__()
 
         self.worker: AnalysisWorker | None = None
+
         self.result: AnalysisResult | None = None
 
         self.input_edit = QLineEdit()
-        self.browse_button = QPushButton("浏览文件")
+
+        self.browse_button = QPushButton(
+            "浏览文件"
+        )
+
         self.queue_combo = QComboBox()
 
-        self.run_button = QPushButton("开始分析")
-        self.export_button = QPushButton("导出 CSV")
+        self.run_button = QPushButton(
+            "开始分析"
+        )
+
+        self.export_button = QPushButton(
+            "导出 CSV"
+        )
 
         self.progress_bar = QProgressBar()
+
         self.table = QTableWidget()
+
+        self.stats_panel = QWidget()
+
+        self.toggle_stats_button = QPushButton(
+            "收起统计 ▲"
+        )
+
+        self.splitter = QSplitter(
+            Qt.Orientation.Vertical
+        )
+
+        self.count_label = QLabel(
+            "共 0 种符号"
+        )
 
         self.status_label = QLabel(
             "请选择需要分析的 TXT 或 COD 文件。"
@@ -237,29 +292,46 @@ class AnalysisPage(QWidget):
 
         self.stat_labels: dict[str, QLabel] = {}
 
+        self._saved_splitter_sizes: list[int] = []
+
         self._build_ui()
 
+    # ==================== 页面布局 ====================
+
     def _build_ui(self) -> None:
-        """构建文件选择、统计卡片及编码表布局。"""
+        """构建紧凑型编码分析页面。"""
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 28, 32, 24)
-        layout.setSpacing(12)
 
+        layout.setContentsMargins(
+            28, 22, 28, 18
+        )
+
+        layout.setSpacing(8)
+
+        # 页面标题。
         title = QLabel("编码分析")
+
         title.setObjectName("pageTitle")
+
         layout.addWidget(title)
 
         description = QLabel(
             "分析字节符号频率、编码映射及哈夫曼编码效率"
         )
-        description.setObjectName("pageDescription")
+
+        description.setObjectName(
+            "pageDescription"
+        )
+
         layout.addWidget(description)
 
-        layout.addSpacing(8)
+        layout.addSpacing(4)
 
-        # 文件选择
-        layout.addWidget(QLabel("分析文件"))
+        # 文件选择区域。
+        file_row = QHBoxLayout()
+
+        file_row.setSpacing(8)
 
         self.input_edit.setPlaceholderText(
             "请选择 TXT 文本或 COD 压缩文件"
@@ -269,35 +341,44 @@ class AnalysisPage(QWidget):
             self._select_file
         )
 
-        input_row = QHBoxLayout()
+        file_row.addWidget(
+            QLabel("分析文件")
+        )
 
-        input_row.addWidget(self.input_edit, 1)
-        input_row.addWidget(self.browse_button)
+        file_row.addWidget(
+            self.input_edit,
+            1,
+        )
 
-        layout.addLayout(input_row)
+        file_row.addWidget(
+            self.browse_button
+        )
 
-        # 数据结构选择
-        layout.addWidget(QLabel("优先队列实现"))
+        layout.addLayout(file_row)
 
+        # 将队列选择与操作按钮合并到同一行。
         self.queue_combo.addItem(
-            "二叉最小堆（推荐）— O(n log n)",
+            "二叉最小堆（推荐）",
             "heap",
         )
 
         self.queue_combo.addItem(
-            "无序顺序表 — O(n²)",
+            "无序顺序表",
             "list",
         )
 
         self.queue_combo.addItem(
-            "有序单链表 — O(n²)",
+            "有序单链表",
             "linked",
         )
 
-        layout.addWidget(self.queue_combo)
+        self.queue_combo.setToolTip(
+            "选择构建哈夫曼树使用的优先队列"
+        )
 
-        # 操作按钮
-        self.run_button.setObjectName("primaryButton")
+        self.run_button.setObjectName(
+            "primaryButton"
+        )
 
         self.run_button.clicked.connect(
             self._start_analysis
@@ -309,19 +390,142 @@ class AnalysisPage(QWidget):
 
         self.export_button.setEnabled(False)
 
-        button_row = QHBoxLayout()
+        controls = QHBoxLayout()
 
-        button_row.addWidget(self.run_button, 3)
-        button_row.addWidget(self.export_button, 1)
+        controls.setSpacing(8)
 
-        layout.addLayout(button_row)
+        controls.addWidget(
+            QLabel("优先队列")
+        )
 
+        controls.addWidget(
+            self.queue_combo,
+            3,
+        )
+
+        controls.addWidget(
+            self.run_button,
+            2,
+        )
+
+        controls.addWidget(
+            self.export_button,
+            1,
+        )
+
+        layout.addLayout(controls)
+
+        # 任务进度条。
         self.progress_bar.setRange(0, 100)
+
         self.progress_bar.setValue(0)
 
-        layout.addWidget(self.progress_bar)
+        layout.addWidget(
+            self.progress_bar
+        )
 
-        # 六项统计指标
+        # 统计区域标题与折叠按钮。
+        stats_header = QHBoxLayout()
+
+        stats_title = QLabel(
+            "编码统计信息"
+        )
+
+        stats_title.setStyleSheet(
+            "font-size: 14px;"
+            "font-weight: bold;"
+        )
+
+        stats_header.addWidget(
+            stats_title
+        )
+
+        stats_header.addStretch()
+
+        self.toggle_stats_button.clicked.connect(
+            self._toggle_stats
+        )
+
+        self.toggle_stats_button.setToolTip(
+            "收起统计区域，扩大编码表显示空间"
+        )
+
+        stats_header.addWidget(
+            self.toggle_stats_button
+        )
+
+        layout.addLayout(stats_header)
+
+        # 构建统计区域。
+        self._build_stats()
+
+        # 构建编码表区域。
+        table_panel = self._build_table_panel()
+
+        # 可拖动分隔器。
+        self.splitter.addWidget(
+            self.stats_panel
+        )
+
+        self.splitter.addWidget(
+            table_panel
+        )
+
+        self.splitter.setChildrenCollapsible(
+            False
+        )
+
+        self.splitter.setHandleWidth(6)
+
+        # 剩余空间优先交给编码表。
+        self.splitter.setStretchFactor(0, 0)
+
+        self.splitter.setStretchFactor(1, 1)
+
+        self.splitter.setSizes(
+            [150, 400]
+        )
+
+        layout.addWidget(
+            self.splitter,
+            1,
+        )
+
+        # 底部状态说明。
+        self.status_label.setObjectName(
+            "pageDescription"
+        )
+
+        self.status_label.setWordWrap(
+            True
+        )
+
+        layout.addWidget(
+            self.status_label
+        )
+
+        # 参数变化后清除旧结果。
+        self.input_edit.textChanged.connect(
+            self._invalidate_result
+        )
+
+        self.queue_combo.currentIndexChanged.connect(
+            self._invalidate_result
+        )
+
+    def _build_stats(self) -> None:
+        """创建紧凑的六项统计卡片。"""
+
+        grid = QGridLayout(
+            self.stats_panel
+        )
+
+        grid.setContentsMargins(
+            0, 0, 0, 0
+        )
+
+        grid.setSpacing(6)
+
         stats = [
             ("total", "原始字节数"),
             ("count", "不同符号数"),
@@ -331,10 +535,10 @@ class AnalysisPage(QWidget):
             ("wpl", "带权路径长度"),
         ]
 
-        grid = QGridLayout()
-        grid.setSpacing(10)
+        for index, (key, name) in enumerate(
+            stats
+        ):
 
-        for i, (key, name) in enumerate(stats):
             card = self._create_stat_card(
                 key,
                 name,
@@ -342,23 +546,109 @@ class AnalysisPage(QWidget):
 
             grid.addWidget(
                 card,
-                i // 3,
-                i % 3,
+                index // 3,
+                index % 3,
             )
 
         for column in range(3):
-            grid.setColumnStretch(column, 1)
 
-        layout.addLayout(grid)
+            grid.setColumnStretch(
+                column,
+                1,
+            )
 
-        # 编码表
-        table_title = QLabel("哈夫曼编码表")
-        table_title.setStyleSheet(
-            "font-size: 16px; font-weight: bold;"
+        self.stats_panel.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
         )
 
-        layout.addWidget(table_title)
+    def _create_stat_card(
+        self,
+        key: str,
+        title: str,
+    ) -> QFrame:
+        """创建紧凑型统计卡片。"""
 
+        card = QFrame()
+
+        card.setObjectName("statCard")
+
+        layout = QVBoxLayout(card)
+
+        layout.setContentsMargins(
+            12, 6, 12, 6
+        )
+
+        layout.setSpacing(2)
+
+        name = QLabel(title)
+
+        name.setObjectName(
+            "subtitle"
+        )
+
+        value = QLabel("—")
+
+        value.setObjectName(
+            "statValue"
+        )
+
+        value.setStyleSheet(
+            "font-size: 20px;"
+            "font-weight: bold;"
+        )
+
+        layout.addWidget(name)
+
+        layout.addWidget(value)
+
+        self.stat_labels[key] = value
+
+        return card
+
+    def _build_table_panel(self) -> QWidget:
+        """创建编码表及表格标题区域。"""
+
+        panel = QWidget()
+
+        layout = QVBoxLayout(panel)
+
+        layout.setContentsMargins(
+            0, 0, 0, 0
+        )
+
+        layout.setSpacing(6)
+
+        header_row = QHBoxLayout()
+
+        table_title = QLabel(
+            "哈夫曼编码表"
+        )
+
+        table_title.setStyleSheet(
+            "font-size: 15px;"
+            "font-weight: bold;"
+        )
+
+        self.count_label.setObjectName(
+            "subtitle"
+        )
+
+        header_row.addWidget(
+            table_title
+        )
+
+        header_row.addStretch()
+
+        header_row.addWidget(
+            self.count_label
+        )
+
+        layout.addLayout(
+            header_row
+        )
+
+        # 初始化表格。
         self.table.setColumnCount(6)
 
         self.table.setHorizontalHeaderLabels([
@@ -370,99 +660,148 @@ class AnalysisPage(QWidget):
             "码长",
         ])
 
-        self.table.setAlternatingRowColors(True)
+        self.table.setAlternatingRowColors(
+            True
+        )
 
         self.table.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers
+            QAbstractItemView.EditTrigger
+            .NoEditTriggers
         )
 
         self.table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
+            QAbstractItemView.SelectionBehavior
+            .SelectRows
         )
 
-        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode
+            .ExtendedSelection
+        )
 
-        header = self.table.horizontalHeader()
+        vertical_header = (
+            self.table.verticalHeader()
+        )
+
+        vertical_header.setVisible(False)
+
+        vertical_header.setMinimumSectionSize(
+            22
+        )
+
+        vertical_header.setDefaultSectionSize(
+            26
+        )
+
+        vertical_header.setSectionResizeMode(
+            QHeaderView.ResizeMode.Fixed
+        )
+
+        header = (
+            self.table.horizontalHeader()
+        )
+
+        header.setMinimumSectionSize(48)
 
         header.setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
 
+        # 编码列允许手动调整宽度。
         header.setSectionResizeMode(
             4,
             QHeaderView.ResizeMode.Interactive,
         )
 
-        self.table.setColumnWidth(4, 150)
-        self.table.setSortingEnabled(True)
-
-        layout.addWidget(self.table, 1)
-
-        self.status_label.setObjectName(
-            "pageDescription"
+        self.table.setColumnWidth(
+            4,
+            150,
         )
 
-        self.status_label.setWordWrap(True)
-
-        layout.addWidget(self.status_label)
-
-        # 文件或算法改变后，旧分析结果不再代表当前输入。
-        self.input_edit.textChanged.connect(
-            self._invalidate_result
+        self.table.setHorizontalScrollMode(
+            QAbstractItemView.ScrollMode
+            .ScrollPerPixel
         )
 
-        self.queue_combo.currentIndexChanged.connect(
-            self._invalidate_result
+        self.table.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode
+            .ScrollPerPixel
         )
 
-    def _create_stat_card(
-        self,
-        key: str,
-        title: str,
-    ) -> QFrame:
-        """创建统计指标卡片。"""
+        self.table.setSortingEnabled(
+            True
+        )
 
-        card = QFrame()
-        card.setObjectName("statCard")
+        self.table.setWordWrap(False)
 
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(14, 10, 14, 10)
+        self.table.setMinimumHeight(160)
 
-        name = QLabel(title)
-        name.setObjectName("subtitle")
+        self.table.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
 
-        value = QLabel("—")
-        value.setObjectName("statValue")
+        layout.addWidget(
+            self.table,
+            1,
+        )
 
-        layout.addWidget(name)
-        layout.addWidget(value)
+        return panel
 
-        self.stat_labels[key] = value
-
-        return card
+    # ==================== 统计区域折叠 ====================
 
     @Slot()
-    def _invalidate_result(self) -> None:
-        """输入参数改变时清除已经失效的分析结果。"""
+    def _toggle_stats(self) -> None:
+        """展开或收起统计区域。"""
 
-        self.result = None
-        self.export_button.setEnabled(False)
+        if not self.stats_panel.isHidden():
 
-        self.table.setRowCount(0)
+            self._saved_splitter_sizes = (
+                self.splitter.sizes()
+            )
 
-        for label in self.stat_labels.values():
-            label.setText("—")
+            self.stats_panel.hide()
 
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
+            self.toggle_stats_button.setText(
+                "展开统计 ▼"
+            )
 
-        self.status_label.setText(
-            "请点击开始分析，生成当前文件的编码表。"
-        )
+            self.toggle_stats_button.setToolTip(
+                "展开编码统计信息"
+            )
+
+        else:
+
+            self.stats_panel.show()
+
+            self.toggle_stats_button.setText(
+                "收起统计 ▲"
+            )
+
+            self.toggle_stats_button.setToolTip(
+                "收起统计区域，扩大编码表显示空间"
+            )
+
+            if self._saved_splitter_sizes:
+
+                self.splitter.setSizes(
+                    self._saved_splitter_sizes
+                )
+
+            else:
+
+                self.splitter.setSizes(
+                    [150, 400]
+                )
+
+    # ==================== 文件与任务管理 ====================
 
     @Slot()
     def _select_file(self) -> None:
-        """打开 TXT 和 COD 文件选择器。"""
+        """选择 TXT 或 COD 文件。"""
+
+        if self.is_busy():
+            return
 
         filename, _ = QFileDialog.getOpenFileName(
             self,
@@ -474,44 +813,85 @@ class AnalysisPage(QWidget):
         )
 
         if filename:
-            self.input_edit.setText(filename)
+
+            self.input_edit.setText(
+                filename
+            )
+
+    @Slot()
+    def _invalidate_result(self) -> None:
+        """清除已经失效的分析结果。"""
+
+        self.result = None
+
+        self.export_button.setEnabled(
+            False
+        )
+
+        self.table.setRowCount(0)
+
+        self.count_label.setText(
+            "共 0 种符号"
+        )
+
+        for label in self.stat_labels.values():
+
+            label.setText("—")
+
+        self.progress_bar.setRange(
+            0, 100
+        )
+
+        self.progress_bar.setValue(0)
+
+        self.status_label.setText(
+            "请点击开始分析，生成当前文件的编码表。"
+        )
 
     @Slot()
     def _start_analysis(self) -> None:
-        """检查输入并启动后台分析线程。"""
+        """检查输入并启动后台线程。"""
 
         if self.is_busy():
             return
 
-        filename = self.input_edit.text().strip()
+        filename = (
+            self.input_edit.text().strip()
+        )
 
         if not filename:
+
             QMessageBox.warning(
                 self,
                 "提示",
                 "请先选择需要分析的文件。",
             )
+
             return
 
         source = Path(filename)
 
         if not source.is_file():
+
             QMessageBox.warning(
                 self,
                 "文件错误",
                 "输入文件不存在。",
             )
+
             return
 
         if source.suffix.lower() not in (
             ".txt",
             ".cod",
         ):
+
             QMessageBox.warning(
                 self,
                 "文件类型错误",
                 "仅支持 TXT 和 COD 文件。",
             )
+
             return
 
         queue_type = str(
@@ -519,14 +899,6 @@ class AnalysisPage(QWidget):
         )
 
         self._invalidate_result()
-
-        self._set_busy(True)
-
-        self.progress_bar.setRange(0, 0)
-
-        self.status_label.setText(
-            "正在统计频率并构建哈夫曼树……"
-        )
 
         self.worker = AnalysisWorker(
             source,
@@ -545,21 +917,42 @@ class AnalysisPage(QWidget):
             self._on_finished
         )
 
+        self._set_busy(True)
+
+        self.progress_bar.setRange(
+            0, 0
+        )
+
+        self.status_label.setText(
+            "正在统计频率并构建哈夫曼树……"
+        )
+
         self.busy_changed.emit(True)
 
         self.worker.start()
 
     def _set_busy(self, busy: bool) -> None:
-        """根据分析状态统一管理操作控件。"""
+        """统一管理任务期间的控件状态。"""
 
-        self.run_button.setEnabled(not busy)
-        self.browse_button.setEnabled(not busy)
+        self.run_button.setEnabled(
+            not busy
+        )
 
-        self.input_edit.setReadOnly(busy)
-        self.queue_combo.setEnabled(not busy)
+        self.browse_button.setEnabled(
+            not busy
+        )
+
+        self.input_edit.setReadOnly(
+            busy
+        )
+
+        self.queue_combo.setEnabled(
+            not busy
+        )
 
         self.export_button.setEnabled(
-            not busy and self.result is not None
+            not busy
+            and self.result is not None
         )
 
         self.run_button.setText(
@@ -568,12 +961,14 @@ class AnalysisPage(QWidget):
             else "开始分析"
         )
 
+    # ==================== 分析结果展示 ====================
+
     @Slot(object)
     def _show_result(
         self,
         result: AnalysisResult,
     ) -> None:
-        """将实际分析结果填入统计卡片和编码表。"""
+        """显示真实分析结果。"""
 
         self.result = result
 
@@ -607,42 +1002,62 @@ class AnalysisPage(QWidget):
             f"{result.weighted_path_length:,}"
         )
 
+        self.count_label.setText(
+            f"共 {result.symbol_count} 种符号"
+        )
+
         self._fill_table(result)
 
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(100)
+        self.progress_bar.setRange(
+            0, 100
+        )
+
+        self.progress_bar.setValue(
+            100
+        )
 
         message = (
-            f"分析完成 | 建树耗时：{result.tree_ms:.3f} ms"
-            f" | 有效编码位数：{result.encoded_bits:,}"
+            f"分析完成 | "
+            f"建树耗时：{result.tree_ms:.3f} ms | "
+            f"有效编码位数：{result.encoded_bits:,}"
         )
 
         if Path(result.source).suffix.lower() == ".cod":
+
             message += (
                 "\n基于 COD 频率表分析，"
                 "未执行完整译码及 CRC32 校验。"
             )
 
         if result.symbol_count == 1:
+
             message += (
                 "\n单符号树的 WPL 为 0，"
-                "实际编码按约定使用一位 0。"
+                "实际编码使用一位 0。"
             )
 
-        self.status_label.setText(message)
+        self.status_label.setText(
+            message
+        )
 
     def _fill_table(
         self,
         result: AnalysisResult,
     ) -> None:
-        """填充可按数值排序的哈夫曼编码表。"""
+        """填充可排序的哈夫曼编码表。"""
 
-        # 填充数据期间关闭排序，防止行索引动态改变。
-        self.table.setSortingEnabled(False)
+        self.table.setSortingEnabled(
+            False
+        )
 
-        self.table.setRowCount(len(result.rows))
+        self.table.setRowCount(
+            len(result.rows)
+        )
 
-        for index, row in enumerate(result.rows):
+        for index, row in enumerate(
+            result.rows
+        ):
+
             values = (
                 row.symbol,
                 display_symbol(row.symbol),
@@ -652,10 +1067,12 @@ class AnalysisPage(QWidget):
                 row.length,
             )
 
-            for column, value in enumerate(values):
+            for column, value in enumerate(
+                values
+            ):
+
                 item = QTableWidgetItem()
 
-                # 使用真实数值类型，避免将数字按字符串顺序排序。
                 item.setData(
                     Qt.ItemDataRole.DisplayRole,
                     value,
@@ -665,8 +1082,9 @@ class AnalysisPage(QWidget):
                     Qt.AlignmentFlag.AlignCenter
                 )
 
-                if column == 4:
-                    item.setToolTip(row.code)
+                item.setToolTip(
+                    str(value)
+                )
 
                 self.table.setItem(
                     index,
@@ -674,19 +1092,23 @@ class AnalysisPage(QWidget):
                     item,
                 )
 
-        self.table.setSortingEnabled(True)
+        self.table.setSortingEnabled(
+            True
+        )
 
         self.table.sortItems(
             2,
             Qt.SortOrder.DescendingOrder,
         )
 
+        self.table.scrollToTop()
+
     @Slot(str)
     def _show_error(
         self,
         message: str,
     ) -> None:
-        """展示分析错误并清除无效结果。"""
+        """处理后台分析失败。"""
 
         self._invalidate_result()
 
@@ -702,26 +1124,34 @@ class AnalysisPage(QWidget):
 
     @Slot()
     def _on_finished(self) -> None:
-        """释放线程对象并恢复控件状态。"""
+        """释放线程并恢复界面操作。"""
 
         if self.worker is not None:
+
             self.worker.deleteLater()
+
             self.worker = None
 
         self._set_busy(False)
 
         self.busy_changed.emit(False)
 
+    # ==================== CSV 导出 ====================
+
     @Slot()
     def _export_csv(self) -> None:
-        """将完整编码表导出为 UTF-8 CSV 文件。"""
+        """导出完整哈夫曼编码表。"""
 
-        if self.result is None:
+        if self.result is None or self.is_busy():
+
             return
 
-        default_path = (
-            Path(self.result.source)
-            .with_suffix(".csv")
+        source = Path(
+            self.result.source
+        )
+
+        default_path = source.with_name(
+            f"{source.stem}_analysis.csv"
         )
 
         filename, _ = QFileDialog.getSaveFileName(
@@ -732,15 +1162,19 @@ class AnalysisPage(QWidget):
         )
 
         if not filename:
+
             return
 
         target = Path(filename)
 
         if target.suffix.lower() != ".csv":
-            target = target.with_suffix(".csv")
+
+            target = target.with_suffix(
+                ".csv"
+            )
 
         try:
-            # 独占创建模式用于避免覆盖已有实验数据。
+
             with target.open(
                 "x",
                 newline="",
@@ -759,6 +1193,7 @@ class AnalysisPage(QWidget):
                 ])
 
                 for row in self.result.rows:
+
                     writer.writerow([
                         row.symbol,
                         f"0x{row.symbol:02X}",
@@ -775,6 +1210,7 @@ class AnalysisPage(QWidget):
             )
 
         except OSError as error:
+
             QMessageBox.warning(
                 self,
                 "导出失败",
@@ -782,6 +1218,6 @@ class AnalysisPage(QWidget):
             )
 
     def is_busy(self) -> bool:
-        """判断分析线程是否尚未结束。"""
+        """判断是否存在尚未结束的后台任务。"""
 
         return self.worker is not None
