@@ -1,5 +1,5 @@
 
-"""Huffman Studio 主窗口与页面导航。"""
+"""Huffman Studio 主窗口与页面联动管理。"""
 
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtGui import QCloseEvent
@@ -24,10 +24,9 @@ from ui.benchmark_page import BenchmarkPage
 
 
 class MainWindow(QMainWindow):
-    """管理软件主窗口及全部功能页面。"""
+    """管理软件主窗口、功能页面及页面联动。"""
 
     def __init__(self) -> None:
-        """初始化主窗口及导航容器。"""
 
         super().__init__()
 
@@ -38,15 +37,15 @@ class MainWindow(QMainWindow):
 
         self.resize(1120, 780)
 
-        self.setMinimumSize(
-            900, 680
-        )
+        self.setMinimumSize(900, 680)
 
         self.navigation = QListWidget()
 
         self.pages = QStackedWidget()
 
         self._build_ui()
+
+    # ==================== 主窗口布局 ====================
 
     def _build_ui(self) -> None:
         """创建主窗口整体布局。"""
@@ -68,8 +67,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(sidebar)
 
         layout.addWidget(
-            self.pages,
-            1,
+            self.pages, 1
         )
 
         self._create_pages()
@@ -83,7 +81,7 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentRow(0)
 
     def _create_sidebar(self) -> QFrame:
-        """创建软件品牌区域和功能导航。"""
+        """创建左侧品牌及功能导航区域。"""
 
         sidebar = QFrame()
 
@@ -99,9 +97,7 @@ class MainWindow(QMainWindow):
 
         layout.setSpacing(8)
 
-        brand = QLabel(
-            "Huffman Studio"
-        )
+        brand = QLabel("Huffman Studio")
 
         brand.setObjectName("brand")
 
@@ -113,9 +109,7 @@ class MainWindow(QMainWindow):
             "数据结构课程设计"
         )
 
-        subtitle.setObjectName(
-            "subtitle"
-        )
+        subtitle.setObjectName("subtitle")
 
         subtitle.setAlignment(
             Qt.AlignmentFlag.AlignCenter
@@ -149,8 +143,7 @@ class MainWindow(QMainWindow):
         ])
 
         layout.addWidget(
-            self.navigation,
-            1,
+            self.navigation, 1
         )
 
         version = QLabel(
@@ -169,8 +162,10 @@ class MainWindow(QMainWindow):
 
         return sidebar
 
+    # ==================== 页面注册 ====================
+
     def _create_pages(self) -> None:
-        """注册全部功能页面及任务状态信号。"""
+        """创建功能页面并连接统一管理信号。"""
 
         self.encode_page = CodecPage(
             is_encode=True
@@ -186,7 +181,6 @@ class MainWindow(QMainWindow):
 
         self.benchmark_page = BenchmarkPage()
 
-        # 统一管理所有具有后台线程的页面。
         self.task_pages = (
             self.encode_page,
             self.decode_page,
@@ -207,8 +201,162 @@ class MainWindow(QMainWindow):
             self._about_page()
         )
 
+        # 页面路由映射。
+        # 统一管理页面名称及目标对象。
+        self.page_routes = {
+            "encode": self.encode_page,
+            "decode": self.decode_page,
+            "analysis": self.analysis_page,
+            "tree": self.tree_page,
+            "benchmark": self.benchmark_page,
+        }
+
+        # 支持文件传递的功能页面。
+        linked_pages = (
+            self.encode_page,
+            self.decode_page,
+            self.analysis_page,
+            self.tree_page,
+        )
+
+        for page in linked_pages:
+
+            page.navigate_requested.connect(
+                self._navigate_with_file
+            )
+
+    # ==================== 页面联动 ====================
+
+    @Slot(str, str, str)
+    def _navigate_with_file(
+        self,
+        destination: str,
+        filename: str,
+        queue_type: str,
+    ) -> None:
+        """向目标页面传递文件及优先队列参数。"""
+
+        if self._has_busy_task():
+
+            QMessageBox.warning(
+                self,
+                "任务正在运行",
+                "当前后台任务尚未结束，"
+                "暂时无法切换页面。",
+            )
+
+            return
+
+        target = self.page_routes.get(
+            destination
+        )
+
+        if target is None:
+
+            QMessageBox.warning(
+                self,
+                "页面错误",
+                f"未知的目标页面：{destination}",
+            )
+
+            return
+
+        # 当前性能对比页面未接入文件路由。
+        if destination not in (
+            "encode",
+            "decode",
+            "analysis",
+            "tree",
+        ):
+
+            QMessageBox.warning(
+                self,
+                "页面错误",
+                "该页面暂不支持文件路径联动。",
+            )
+
+            return
+
+        try:
+
+            # 先传递并验证文件，再执行页面切换。
+            target.set_input_file(
+                filename,
+                queue_type,
+            )
+
+            index = self.pages.indexOf(
+                target
+            )
+
+            if index < 0:
+
+                raise RuntimeError(
+                    "目标页面尚未注册。"
+                )
+
+            self.navigation.setCurrentRow(
+                index
+            )
+
+            self.pages.setCurrentIndex(
+                index
+            )
+
+            item = self.navigation.item(
+                index
+            )
+
+            name = (
+                item.text()[5:]
+                if item is not None
+                else destination
+            )
+
+            self.statusBar().showMessage(
+                f"已切换至{name}，"
+                "文件路径已自动填入"
+            )
+
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+        ) as error:
+
+            QMessageBox.warning(
+                self,
+                "页面联动失败",
+                str(error),
+            )
+
+    @Slot(int)
+    def _switch_page(
+        self,
+        index: int,
+    ) -> None:
+        """根据导航索引切换功能页面。"""
+
+        if 0 <= index < self.pages.count():
+
+            self.pages.setCurrentIndex(
+                index
+            )
+
+            item = self.navigation.item(
+                index
+            )
+
+            if item is not None:
+
+                self.statusBar().showMessage(
+                    f"当前页面：{item.text()[5:]}"
+                )
+
+    # ==================== 关于系统 ====================
+
     def _about_page(self) -> QWidget:
-        """创建软件介绍及技术信息页面。"""
+        """创建系统介绍及技术信息页面。"""
 
         page = QWidget()
 
@@ -244,9 +392,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(logo)
 
-        name = QLabel(
-            "Huffman Studio"
-        )
+        name = QLabel("Huffman Studio")
 
         name.setAlignment(
             Qt.AlignmentFlag.AlignCenter
@@ -271,7 +417,8 @@ class MainWindow(QMainWindow):
             "CRC32 文件完整性校验\n"
             "字节频率与编码效率分析\n"
             "哈夫曼树动态可视化\n"
-            "多规模数据结构性能对比实验"
+            "多规模数据结构性能对比实验\n"
+            "安全文件覆盖与功能页面联动"
         )
 
         info.setAlignment(
@@ -291,8 +438,10 @@ class MainWindow(QMainWindow):
 
         return page
 
+    # ==================== 状态栏 ====================
+
     def _create_status_bar(self) -> None:
-        """创建底部状态栏。"""
+        """创建底部系统状态栏。"""
 
         status = QStatusBar()
 
@@ -310,27 +459,10 @@ class MainWindow(QMainWindow):
             version
         )
 
-    @Slot(int)
-    def _switch_page(
-        self,
-        index: int,
-    ) -> None:
-        """根据导航索引切换功能页面。"""
-
-        if 0 <= index < self.pages.count():
-
-            self.pages.setCurrentIndex(index)
-
-            item = self.navigation.item(index)
-
-            if item is not None:
-
-                self.statusBar().showMessage(
-                    f"当前页面：{item.text()[5:]}"
-                )
+    # ==================== 后台任务保护 ====================
 
     def _has_busy_task(self) -> bool:
-        """检查所有页面的后台任务状态。"""
+        """检查全部页面的后台任务状态。"""
 
         return any(
             page.is_busy()
@@ -342,7 +474,7 @@ class MainWindow(QMainWindow):
         self,
         busy: bool,
     ) -> None:
-        """根据后台任务状态控制导航与状态栏。"""
+        """根据后台任务状态管理导航栏。"""
 
         has_task = (
             busy or self._has_busy_task()
@@ -368,7 +500,7 @@ class MainWindow(QMainWindow):
         self,
         event: QCloseEvent,
     ) -> None:
-        """防止后台线程尚未结束时关闭程序。"""
+        """防止后台任务运行期间关闭程序。"""
 
         if self._has_busy_task():
 

@@ -162,6 +162,9 @@ class CodecPage(QWidget):
 
     busy_changed = Signal(bool)
 
+    # 参数：目标页面、文件路径、优先队列类型
+    navigate_requested = Signal(str, str, str)
+
     def __init__(
         self,
         is_encode: bool = True,
@@ -215,7 +218,38 @@ class CodecPage(QWidget):
 
         self._error: str | None = None
 
+        # 保存最近一次成功发布的输出文件。
+        self._last_output: Path | None = None
+        self._last_queue = "heap"
+
+        self.quick_codec_button = QPushButton(
+            "转到文件解压"
+            if self.is_encode
+            else "转到文件压缩"
+        )
+
+        self.quick_analysis_button = QPushButton(
+            "查看编码分析"
+        )
+
+        self.quick_tree_button = QPushButton(
+            "查看哈夫曼树"
+        )
+
+        self.quick_panel = QWidget()
+
         self._build_ui()
+        self.input_edit.textChanged.connect(
+            self._clear_quick_actions
+        )
+
+        self.output_edit.textChanged.connect(
+            self._clear_quick_actions
+        )
+
+        self.queue_combo.currentIndexChanged.connect(
+            self._clear_quick_actions
+        )
 
     # ==================== 页面布局 ====================
 
@@ -371,6 +405,9 @@ class CodecPage(QWidget):
             )
 
         layout.addLayout(stats_row)
+        layout.addWidget(
+            self._build_quick_actions()
+        )
 
         # 日志区域。
         layout.addWidget(
@@ -743,7 +780,9 @@ class CodecPage(QWidget):
             if self.is_encode
             else "heap"
         )
+        self._clear_quick_actions()
 
+        self._last_queue = queue_type
         for label in self.stat_labels.values():
 
             label.setText("—")
@@ -996,7 +1035,7 @@ class CodecPage(QWidget):
             self._overwrite = False
 
             self._set_controls_busy(False)
-
+            self._update_quick_actions()
             self.busy_changed.emit(False)
 
         if failure is not None:
@@ -1081,11 +1120,53 @@ class CodecPage(QWidget):
             "integrity": "校验通过",
         }
 
+
     def _show_success(
         self,
         stats: dict[str, str],
         elapsed_ms: float,
     ) -> None:
+        """展示成功发布文件后的最终结果。"""
+
+        for key, value in stats.items():
+
+            self.stat_labels[key].setText(
+                value
+            )
+
+        self.progress_bar.setRange(
+            0, 100
+        )
+
+        self.progress_bar.setValue(100)
+
+        if self._overwrite:
+
+            self._append_log(
+                "[SUCCESS] 已安全替换原有文件。"
+            )
+
+        self._append_log(
+            f"[SUCCESS] {self.action}完成"
+        )
+
+        self._append_log(
+            f"[INFO] 编解码任务耗时："
+            f"{elapsed_ms:.3f} ms"
+        )
+
+        self._append_log(
+            f"[INFO] 最终输出文件："
+            f"{self._final_target}"
+        )
+
+        # 只保存成功发布后的真实文件路径。
+        self._last_output = self._final_target
+
+        self._append_log(
+            "[INFO] 可以通过快捷操作进入其他功能页面。"
+        )
+
         """展示成功发布文件后的最终结果。"""
 
         for key, value in stats.items():
@@ -1148,3 +1229,211 @@ class CodecPage(QWidget):
         """判断当前页面是否存在后台任务。"""
 
         return self.worker is not None
+
+    def _build_quick_actions(self) -> QWidget:
+        """创建压缩或解压完成后的快捷操作区域。"""
+
+        panel_layout = QHBoxLayout(
+            self.quick_panel
+        )
+
+        panel_layout.setContentsMargins(
+            0, 0, 0, 0
+        )
+
+        panel_layout.setSpacing(8)
+
+        label = QLabel("快捷操作")
+
+        label.setObjectName("subtitle")
+
+        panel_layout.addWidget(label)
+
+        panel_layout.addWidget(
+            self.quick_codec_button, 1
+        )
+
+        panel_layout.addWidget(
+            self.quick_analysis_button, 1
+        )
+
+        panel_layout.addWidget(
+            self.quick_tree_button, 1
+        )
+
+        self.quick_codec_button.clicked.connect(
+            self._navigate_codec
+        )
+
+        self.quick_analysis_button.clicked.connect(
+            lambda: self._request_navigation(
+                "analysis"
+            )
+        )
+
+        self.quick_tree_button.clicked.connect(
+            lambda: self._request_navigation(
+                "tree"
+            )
+        )
+
+        # 文件任务成功前不显示快捷操作区域。
+        self.quick_panel.hide()
+
+        return self.quick_panel
+
+    @Slot()
+    def _navigate_codec(self) -> None:
+        """跳转到对应的压缩或解压页面。"""
+
+        destination = (
+            "decode"
+            if self.is_encode
+            else "encode"
+        )
+
+        self._request_navigation(destination)
+
+    def _request_navigation(
+        self,
+        destination: str,
+    ) -> None:
+        """向主窗口发送页面跳转请求。"""
+
+        if self.is_busy():
+            return
+
+        if self._last_output is None:
+            return
+
+        if not self._last_output.is_file():
+
+            QMessageBox.warning(
+                self,
+                "文件不存在",
+                "输出文件可能已被移动或删除。",
+            )
+
+            self._clear_quick_actions()
+
+            return
+
+        self.navigate_requested.emit(
+            destination,
+            str(self._last_output),
+            self._last_queue,
+        )
+
+    @Slot()
+    def _clear_quick_actions(self) -> None:
+        """清除已经失效的快捷操作状态。"""
+
+        self._last_output = None
+
+        self.quick_panel.hide()
+
+    def _update_quick_actions(self) -> None:
+        """根据任务状态显示或隐藏快捷操作。"""
+
+        ready = (
+            self._last_output is not None
+            and not self.is_busy()
+        )
+
+        self.quick_panel.setVisible(ready)
+
+    def set_input_file(
+        self,
+        filename: str,
+        queue_type: str = "heap",
+    ) -> None:
+        """接收其他功能页面传入的文件路径。"""
+
+        if self.is_busy():
+
+            raise RuntimeError(
+                "当前页面正在执行任务。"
+            )
+
+        source = Path(filename).absolute()
+
+        expected_suffix = (
+            ".txt"
+            if self.is_encode
+            else ".cod"
+        )
+
+        if not source.is_file():
+
+            raise FileNotFoundError(
+                f"文件不存在：{source}"
+            )
+
+        if source.suffix.lower() != expected_suffix:
+
+            raise ValueError(
+                f"当前页面仅支持 {expected_suffix} 文件。"
+            )
+
+        self._clear_quick_actions()
+
+        self.input_edit.setText(
+            str(source)
+        )
+
+        if self.is_encode:
+
+            target = source.with_suffix(
+                ".cod"
+            )
+
+            index = self.queue_combo.findData(
+                queue_type
+            )
+
+            if index >= 0:
+
+                self.queue_combo.setCurrentIndex(
+                    index
+                )
+
+        else:
+
+            target = source.with_name(
+                f"{source.stem}_restored.txt"
+            )
+
+        self.output_edit.setText(
+            str(target)
+        )
+
+        for label in self.stat_labels.values():
+
+            label.setText("—")
+
+        self.progress_bar.setRange(
+            0, 100
+        )
+
+        self.progress_bar.setValue(0)
+
+        self.log_edit.clear()
+
+        self._append_log(
+            "[INFO] 已接收其他页面传入的文件。"
+        )
+
+        self._append_log(
+            f"[INFO] 输入文件：{source}"
+        )
+
+        self._append_log(
+            f"[INFO] 建议输出路径：{target}"
+        )
+
+        self._append_log(
+            f"[INFO] 请确认参数后点击开始{self.action}。"
+        )
+
+        self._update_run_button()
+

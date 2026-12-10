@@ -445,8 +445,13 @@ class TreePage(QWidget):
     """哈夫曼树动态绘制及编码路径展示。"""
 
     busy_changed = Signal(bool)
+    navigate_requested = Signal(str, str, str)
 
     def __init__(self) -> None:
+        self.open_analysis_button = QPushButton(
+            "查看编码分析"
+        )
+        self.open_analysis_button.setEnabled(False)
         super().__init__()
 
         self.worker: TreeWorker | None = None
@@ -619,6 +624,14 @@ class TreePage(QWidget):
         controls.addWidget(
             self.export_button,
             1,
+        )
+        controls.addWidget(
+            self.open_analysis_button,
+            1,
+        )
+
+        self.open_analysis_button.clicked.connect(
+            self._navigate_analysis
         )
 
         layout.addLayout(controls)
@@ -864,6 +877,7 @@ class TreePage(QWidget):
         self.status_label.setText(
             "请构建当前文件的哈夫曼树。"
         )
+        self.open_analysis_button.setEnabled(False)
 
     @Slot()
     def _start_build(self) -> None:
@@ -981,6 +995,9 @@ class TreePage(QWidget):
         )
 
         self.fullscreen_button.setEnabled(
+            has_tree
+        )
+        self.open_analysis_button.setEnabled(
             has_tree
         )
 
@@ -1851,7 +1868,89 @@ class TreePage(QWidget):
 
         self.busy_changed.emit(False)
 
+
     def is_busy(self) -> bool:
         """判断是否存在尚未结束的后台任务。"""
 
         return self.worker is not None
+
+    def set_input_file(
+        self,
+        filename: str,
+        queue_type: str = "heap",
+    ) -> None:
+        """接收其他页面传入的哈夫曼树分析文件。"""
+
+        if self.is_busy():
+
+            raise RuntimeError(
+                "当前正在构建哈夫曼树。"
+            )
+
+        source = Path(filename).absolute()
+
+        if not source.is_file():
+
+            raise FileNotFoundError(
+                f"文件不存在：{source}"
+            )
+
+        if source.suffix.lower() not in (
+            ".txt",
+            ".cod",
+        ):
+
+            raise ValueError(
+                "仅支持 TXT 和 COD 文件。"
+            )
+
+        self.input_edit.setText(
+            str(source)
+        )
+
+        index = self.queue_combo.findData(
+            queue_type
+        )
+
+        if index >= 0:
+
+            self.queue_combo.setCurrentIndex(
+                index
+            )
+
+        self._invalidate_tree()
+
+        self.status_label.setText(
+            "已接收其他页面传入的文件，"
+            "请点击构建哈夫曼树。"
+        )
+
+    @Slot()
+    def _navigate_analysis(self) -> None:
+        """将当前建树文件传递给编码分析页面。"""
+
+        if self.is_busy() or self.root is None:
+            return
+
+        source = Path(
+            self.input_edit.text().strip()
+        )
+
+        if not source.is_file():
+
+            QMessageBox.warning(
+                self,
+                "文件不存在",
+                "当前文件可能已被移动或删除。",
+            )
+
+            self._invalidate_tree()
+
+            return
+
+        self.navigate_requested.emit(
+            "analysis",
+            str(source.absolute()),
+            str(self.queue_combo.currentData()),
+        )
+

@@ -243,7 +243,7 @@ class AnalysisPage(QWidget):
     """编码频率表与理论统计指标展示页面。"""
 
     busy_changed = Signal(bool)
-
+    navigate_requested = Signal(str, str, str)
     def __init__(self) -> None:
 
         super().__init__()
@@ -293,6 +293,12 @@ class AnalysisPage(QWidget):
         self.stat_labels: dict[str, QLabel] = {}
 
         self._saved_splitter_sizes: list[int] = []
+
+        self.open_tree_button = QPushButton(
+            "查看哈夫曼树"
+        )
+
+        self.open_tree_button.setEnabled(False)
 
         self._build_ui()
 
@@ -643,6 +649,13 @@ class AnalysisPage(QWidget):
         header_row.addWidget(
             self.count_label
         )
+        header_row.addWidget(
+            self.open_tree_button
+        )
+
+        self.open_tree_button.clicked.connect(
+            self._navigate_tree
+        )
 
         layout.addLayout(
             header_row
@@ -820,6 +833,7 @@ class AnalysisPage(QWidget):
 
     @Slot()
     def _invalidate_result(self) -> None:
+        self.open_tree_button.setEnabled(False)
         """清除已经失效的分析结果。"""
 
         self.result = None
@@ -959,6 +973,9 @@ class AnalysisPage(QWidget):
             "正在分析……"
             if busy
             else "开始分析"
+        )
+        self.open_tree_button.setEnabled(
+            not busy and self.result is not None
         )
 
     # ==================== 分析结果展示 ====================
@@ -1221,3 +1238,82 @@ class AnalysisPage(QWidget):
         """判断是否存在尚未结束的后台任务。"""
 
         return self.worker is not None
+
+    def set_input_file(
+        self,
+        filename: str,
+        queue_type: str = "heap",
+    ) -> None:
+        """接收其他页面传入的分析文件。"""
+
+        if self.is_busy():
+
+            raise RuntimeError(
+                "编码分析任务正在运行。"
+            )
+
+        source = Path(filename).absolute()
+
+        if not source.is_file():
+
+            raise FileNotFoundError(
+                f"文件不存在：{source}"
+            )
+
+        if source.suffix.lower() not in (
+            ".txt",
+            ".cod",
+        ):
+
+            raise ValueError(
+                "仅支持 TXT 和 COD 文件。"
+            )
+
+        self.input_edit.setText(
+            str(source)
+        )
+
+        index = self.queue_combo.findData(
+            queue_type
+        )
+
+        if index >= 0:
+
+            self.queue_combo.setCurrentIndex(
+                index
+            )
+
+        self._invalidate_result()
+
+        self.status_label.setText(
+            "已接收其他页面传入的文件，"
+            "请点击开始分析。"
+        )
+
+    @Slot()
+    def _navigate_tree(self) -> None:
+        """将当前分析文件传递给哈夫曼树页面。"""
+
+        if self.is_busy() or self.result is None:
+            return
+
+        source = Path(self.result.source)
+
+        if not source.is_file():
+
+            QMessageBox.warning(
+                self,
+                "文件不存在",
+                "当前分析文件可能已被移动或删除。",
+            )
+
+            self._invalidate_result()
+
+            return
+
+        self.navigate_requested.emit(
+            "tree",
+            str(source.absolute()),
+            str(self.queue_combo.currentData()),
+        )
+
