@@ -1,5 +1,5 @@
 
-"""哈夫曼树构建性能对比实验页面。"""
+"""Huffman Studio 性能对比实验页面。"""
 
 import csv
 import math
@@ -11,12 +11,21 @@ from pathlib import Path
 from statistics import mean, median
 from time import perf_counter_ns
 
-from PySide6.QtCore import Qt, QThread, Signal, Slot
+from PySide6.QtCore import (
+    Qt,
+    QThread,
+    Signal,
+    Slot,
+    QMargins,
+    QRectF,
+)
 
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QPainter,
     QPen,
+    QImage,
 )
 
 from PySide6.QtCharts import (
@@ -47,13 +56,21 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QAbstractItemView,
     QSplitter,
+    QSizePolicy,
+    QDialog,
 )
 
 from main import read_text
 from huffman import build_tree
 
 
-QUEUE_TYPES = ("heap", "list", "linked")
+# ==================== 实验配置 ====================
+
+QUEUE_TYPES = (
+    "heap",
+    "list",
+    "linked",
+)
 
 QUEUE_NAMES = {
     "heap": "二叉最小堆",
@@ -67,7 +84,21 @@ QUEUE_COLORS = {
     "linked": "#65b99b",
 }
 
-SYMBOL_SIZES = (8, 16, 32, 64, 128, 256)
+SYMBOL_SIZES = (
+    8, 16, 32, 64, 128, 256
+)
+
+RANDOM_SEED = 42
+TOTAL_FREQUENCY = 32768
+
+CHART_BACKGROUND = "#25262b"
+PLOT_BACKGROUND = "#1e1f22"
+TEXT_COLOR = "#dfe1e5"
+AXIS_COLOR = "#b8bdc7"
+GRID_COLOR = "#393b40"
+
+
+# ==================== 实验数据结构 ====================
 
 
 @dataclass(frozen=True)
@@ -92,15 +123,19 @@ CSV_FIELDS = [
 def generate_frequencies(
     size: int,
     rng: random.Random,
-    total: int = 32768,
+    total: int = TOTAL_FREQUENCY,
 ) -> dict[int, int]:
     """生成总频率固定的实验频率表。"""
 
     if not 1 <= size <= 256:
-        raise ValueError("符号数量必须在 1～256 之间")
+        raise ValueError(
+            "符号数量必须在 1～256 之间"
+        )
 
     if total < size:
-        raise ValueError("总频率不能小于符号数量")
+        raise ValueError(
+            "总频率不能小于符号数量"
+        )
 
     counts = [1] * size
 
@@ -110,8 +145,212 @@ def generate_frequencies(
     return dict(enumerate(counts))
 
 
+def validate_result(
+    result: BenchmarkResult,
+) -> None:
+    """验证单条实验记录的合法性。"""
+
+    if not 1 <= result.symbol_count <= 256:
+        raise ValueError("符号数量非法")
+
+    if result.queue_type not in QUEUE_TYPES:
+        raise ValueError(
+            "未知的优先队列类型"
+        )
+
+    if result.repeat <= 0:
+        raise ValueError("重复次数非法")
+
+    values = (
+        result.mean_ms,
+        result.median_ms,
+        result.min_ms,
+        result.max_ms,
+    )
+
+    if any(
+        not math.isfinite(value)
+        or value < 0
+        for value in values
+    ):
+        raise ValueError(
+            "耗时数据必须为有限非负数"
+        )
+
+    if not (
+        result.min_ms
+        <= result.mean_ms
+        <= result.max_ms
+    ):
+        raise ValueError(
+            "平均耗时超出合法范围"
+        )
+
+    if not (
+        result.min_ms
+        <= result.median_ms
+        <= result.max_ms
+    ):
+        raise ValueError(
+            "中位数耗时超出合法范围"
+        )
+
+
+def load_benchmark_csv(
+    source: Path,
+) -> list[BenchmarkResult]:
+    """读取并验证历史实验 CSV 文件。"""
+
+    results: list[BenchmarkResult] = []
+
+    seen: set[tuple[int, str]] = set()
+
+    with source.open(
+        "r",
+        newline="",
+        encoding="utf-8-sig",
+    ) as file:
+
+        reader = csv.DictReader(file)
+
+        if not set(CSV_FIELDS).issubset(
+            reader.fieldnames or []
+        ):
+            raise ValueError(
+                "CSV 文件字段不符合实验格式"
+            )
+
+        for line_number, row in enumerate(
+            reader,
+            start=2,
+        ):
+            try:
+
+                result = BenchmarkResult(
+                    symbol_count=int(
+                        row["symbol_count"]
+                    ),
+                    queue_type=row[
+                        "queue_type"
+                    ].strip(),
+                    repeat=int(row["repeat"]),
+                    mean_ms=float(
+                        row["mean_ms"]
+                    ),
+                    median_ms=float(
+                        row["median_ms"]
+                    ),
+                    min_ms=float(
+                        row["min_ms"]
+                    ),
+                    max_ms=float(
+                        row["max_ms"]
+                    ),
+                )
+
+                validate_result(result)
+
+            except (
+                ValueError,
+                TypeError,
+                AttributeError,
+            ) as error:
+
+                raise ValueError(
+                    f"CSV 第 {line_number} 行："
+                    f"{error}"
+                ) from error
+
+            key = (
+                result.symbol_count,
+                result.queue_type,
+            )
+
+            if key in seen:
+
+                raise ValueError(
+                    f"CSV 第 {line_number} 行"
+                    "包含重复实验记录"
+                )
+
+            seen.add(key)
+
+            results.append(result)
+
+    if not results:
+
+        raise ValueError(
+            "CSV 文件没有有效实验数据"
+        )
+
+    sizes = {
+        row.symbol_count
+        for row in results
+    }
+
+    for size in sizes:
+
+        group = [
+            row
+            for row in results
+            if row.symbol_count == size
+        ]
+
+        if {
+            row.queue_type
+            for row in group
+        } != set(QUEUE_TYPES):
+
+            raise ValueError(
+                f"{size} 种符号缺少完整的队列数据"
+            )
+
+        if len({
+            row.repeat
+            for row in group
+        }) != 1:
+
+            raise ValueError(
+                f"{size} 种符号的重复次数不一致"
+            )
+
+    return results
+
+
+def save_benchmark_csv(
+    target: Path,
+    results: list[BenchmarkResult],
+) -> None:
+    """保存实验数据，不覆盖已有文件。"""
+
+    with target.open(
+        "x",
+        newline="",
+        encoding="utf-8-sig",
+    ) as file:
+
+        writer = csv.writer(file)
+
+        writer.writerow(CSV_FIELDS)
+
+        for result in results:
+
+            writer.writerow([
+                result.symbol_count,
+                result.queue_type,
+                result.repeat,
+                result.mean_ms,
+                result.median_ms,
+                result.min_ms,
+                result.max_ms,
+            ])
+
+
+# ==================== 后台实验线程 ====================
+
+
 class BenchmarkWorker(QThread):
-    """在后台线程执行建树性能实验。"""
+    """在后台线程执行真实建树性能实验。"""
 
     progress = Signal(int)
     message = Signal(str)
@@ -124,7 +363,6 @@ class BenchmarkWorker(QThread):
         repeat: int,
         source: Path | None = None,
     ) -> None:
-        """初始化实验模式、次数及输入文件。"""
 
         super().__init__()
 
@@ -133,51 +371,76 @@ class BenchmarkWorker(QThread):
         self.source = source
 
     def run(self) -> None:
-        """执行实验并返回真实统计结果。"""
+        """执行实验并通过信号返回结果。"""
 
         try:
+
             self.succeeded.emit(
                 self._benchmark()
             )
 
         except Exception as error:
+
             self.failed.emit(str(error))
 
-    def _benchmark(self) -> list[BenchmarkResult]:
-        """完成全部建树计时及统计分析。"""
-
-        if self.repeat <= 0:
-            raise ValueError("实验次数必须大于零")
-
-        datasets: list[dict[int, int]] = []
+    def _prepare_datasets(
+        self,
+    ) -> list[dict[int, int]]:
+        """生成或读取实验频率表。"""
 
         if self.mode == "multi":
-            rng = random.Random(42)
 
-            for size in SYMBOL_SIZES:
-                datasets.append(
-                    generate_frequencies(size, rng)
+            rng = random.Random(
+                RANDOM_SEED
+            )
+
+            return [
+                generate_frequencies(
+                    size,
+                    rng,
                 )
+                for size in SYMBOL_SIZES
+            ]
 
-        elif self.mode == "file":
+        if self.mode == "file":
 
             if self.source is None:
-                raise ValueError("未指定实验文件")
+
+                raise ValueError(
+                    "未指定实验文件"
+                )
 
             data = read_text(self.source)
 
             if not data:
+
                 raise ValueError(
                     "空文件没有实际建树过程，"
-                    "请使用非空文本进行性能实验"
+                    "请选择非空文本文件"
                 )
 
-            datasets.append(
+            return [
                 dict(Counter(data))
+            ]
+
+        raise ValueError(
+            "未知的实验模式"
+        )
+
+    def _benchmark(
+        self,
+    ) -> list[BenchmarkResult]:
+        """完成建树计时及统计分析。"""
+
+        if self.repeat <= 0:
+
+            raise ValueError(
+                "实验次数必须大于零"
             )
 
-        else:
-            raise ValueError("未知的实验模式")
+        datasets = (
+            self._prepare_datasets()
+        )
 
         results: list[BenchmarkResult] = []
 
@@ -198,30 +461,40 @@ class BenchmarkWorker(QThread):
                 f"正在测试 {size} 种符号……"
             )
 
+            # 正式计时前进行一致性验证和预热。
             reference = build_tree(
                 freqs,
                 "heap",
             )
 
-            # 预热并验证三种队列的建树结果一致。
             for name in QUEUE_TYPES:
 
-                root = build_tree(freqs, name)
+                root = build_tree(
+                    freqs,
+                    name,
+                )
 
                 if root != reference:
+
                     raise RuntimeError(
                         f"{name} 构建的哈夫曼树不一致"
                     )
 
-            samples: dict[str, list[float]] = {
+            samples: dict[
+                str, list[float]
+            ] = {
                 name: []
                 for name in QUEUE_TYPES
             }
 
-            for i in range(self.repeat):
+            for index in range(
+                self.repeat
+            ):
 
-                # 轮换执行顺序，减少固定顺序带来的偏差。
-                offset = i % len(QUEUE_TYPES)
+                # 轮换执行顺序，减少固定顺序造成的偏差。
+                offset = (
+                    index % len(QUEUE_TYPES)
+                )
 
                 order = (
                     QUEUE_TYPES[offset:]
@@ -238,7 +511,8 @@ class BenchmarkWorker(QThread):
                     )
 
                     elapsed = (
-                        perf_counter_ns() - start
+                        perf_counter_ns()
+                        - start
                     )
 
                     samples[name].append(
@@ -247,15 +521,17 @@ class BenchmarkWorker(QThread):
 
                     completed += 1
 
-                # 仅在百分比改变时发送信号，
-                # 避免大量信号阻塞 GUI 事件队列。
                 percent = (
                     completed * 100
                     // total_tasks
                 )
 
                 if percent != last_progress:
-                    self.progress.emit(percent)
+
+                    self.progress.emit(
+                        percent
+                    )
+
                     last_progress = percent
 
             for name in QUEUE_TYPES:
@@ -277,35 +553,157 @@ class BenchmarkWorker(QThread):
         return results
 
 
+# ==================== 全屏图表窗口 ====================
+
+
+class FullscreenChartDialog(QDialog):
+    """独立显示性能图表的全屏窗口。"""
+
+    def __init__(
+        self,
+        chart: QChart,
+        description: str,
+        parent: QWidget | None = None,
+    ) -> None:
+
+        super().__init__(parent)
+
+        self.setWindowTitle(
+            "Huffman Studio | 性能图表全屏查看"
+        )
+
+        self.chart_view = QChartView(chart)
+
+        self.chart_view.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        self.chart_view.setRenderHint(
+            QPainter.RenderHint.TextAntialiasing
+        )
+
+        layout = QVBoxLayout(self)
+
+        layout.setContentsMargins(
+            20, 16, 20, 16
+        )
+
+        layout.setSpacing(10)
+
+        toolbar = QHBoxLayout()
+
+        title = QLabel(
+            "性能图表 · 全屏查看"
+        )
+
+        title.setObjectName(
+            "pageTitle"
+        )
+
+        close_button = QPushButton(
+            "退出全屏"
+        )
+
+        close_button.clicked.connect(
+            self.accept
+        )
+
+        toolbar.addWidget(title)
+
+        toolbar.addStretch()
+
+        toolbar.addWidget(
+            close_button
+        )
+
+        layout.addLayout(toolbar)
+
+        layout.addWidget(
+            self.chart_view,
+            1,
+        )
+
+        status = QLabel(
+            description
+            + " | Esc 退出全屏"
+        )
+
+        status.setWordWrap(True)
+
+        status.setObjectName(
+            "pageDescription"
+        )
+
+        layout.addWidget(status)
+
+    def keyPressEvent(self, event) -> None:
+        """按 Esc 退出全屏窗口。"""
+
+        if event.key() == Qt.Key.Key_Escape:
+
+            self.accept()
+
+        else:
+
+            super().keyPressEvent(event)
+
+
+# ==================== 性能实验页面 ====================
+
+
 class BenchmarkPage(QWidget):
-    """性能实验、统计表格及可视化图表页面。"""
+    """性能实验、数据统计和图表展示页面。"""
 
     busy_changed = Signal(bool)
 
     def __init__(self) -> None:
-        """初始化性能实验页面。"""
 
         super().__init__()
 
         self.worker: BenchmarkWorker | None = None
 
-        self.results: list[BenchmarkResult] = []
+        self.results: list[
+            BenchmarkResult
+        ] = []
 
         self.mode_combo = QComboBox()
 
         self.repeat_spin = QSpinBox()
 
         self.file_edit = QLineEdit()
-        self.browse_button = QPushButton("浏览文件")
 
-        self.run_button = QPushButton("开始实验")
+        self.browse_button = QPushButton(
+            "浏览文件"
+        )
 
-        self.import_button = QPushButton("导入 CSV")
-        self.export_button = QPushButton("导出 CSV")
-        self.image_button = QPushButton("导出 PNG")
+        self.run_button = QPushButton(
+            "开始实验"
+        )
+
+        self.import_button = QPushButton(
+            "导入 CSV"
+        )
+
+        self.export_button = QPushButton(
+            "导出 CSV"
+        )
+
+        self.image_button = QPushButton(
+            "导出 PNG"
+        )
+
+        self.fullscreen_button = QPushButton(
+            "全屏查看"
+        )
+
+        self.toggle_stats_button = QPushButton(
+            "收起统计 ▲"
+        )
 
         self.chart_combo = QComboBox()
+
         self.metric_combo = QComboBox()
+
         self.size_combo = QComboBox()
 
         self.progress_bar = QProgressBar()
@@ -314,33 +712,52 @@ class BenchmarkPage(QWidget):
 
         self.chart_view = QChartView()
 
-        self.chart_view.setRenderHint(
-            QPainter.RenderHint.Antialiasing
+        self.stats_panel = QWidget()
+
+        self.splitter = QSplitter(
+            Qt.Orientation.Vertical
+        )
+
+        self.source_label = QLabel(
+            "数据来源：暂无数据"
+        )
+
+        self.record_label = QLabel(
+            "共 0 条记录"
         )
 
         self.status_label = QLabel(
             "请选择实验模式，或导入已有实验数据。"
         )
 
-        self.stat_labels: dict[str, QLabel] = {}
+        self.stat_labels: dict[
+            str, QLabel
+        ] = {}
 
         self._build_ui()
-        self._update_chart()
+
         self._update_mode()
 
+        self._update_chart()
+
+    # ==================== 页面布局 ====================
+
     def _build_ui(self) -> None:
-        """构建实验参数、统计卡片和图表区域。"""
+        """创建紧凑型性能实验界面。"""
 
         layout = QVBoxLayout(self)
 
         layout.setContentsMargins(
-            32, 24, 32, 20
+            28, 22, 28, 18
         )
 
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         title = QLabel("性能对比")
-        title.setObjectName("pageTitle")
+
+        title.setObjectName(
+            "pageTitle"
+        )
 
         layout.addWidget(title)
 
@@ -354,7 +771,52 @@ class BenchmarkPage(QWidget):
 
         layout.addWidget(description)
 
-        # 实验参数。
+        self._build_settings(layout)
+
+        self._build_file_row(layout)
+
+        self._build_actions(layout)
+
+        self.progress_bar.setRange(
+            0, 100
+        )
+
+        self.progress_bar.setValue(0)
+
+        layout.addWidget(
+            self.progress_bar
+        )
+
+        self._build_stats(layout)
+
+        self._build_chart_toolbar(
+            layout
+        )
+
+        self._build_content(layout)
+
+        self.status_label.setObjectName(
+            "pageDescription"
+        )
+
+        self.status_label.setWordWrap(
+            True
+        )
+
+        layout.addWidget(
+            self.status_label
+        )
+
+        self._connect_signals()
+
+        self._set_busy(False)
+
+    def _build_settings(
+        self,
+        layout: QVBoxLayout,
+    ) -> None:
+        """创建实验参数及运行按钮。"""
+
         self.mode_combo.addItem(
             "多规模控制变量实验",
             "multi",
@@ -365,29 +827,60 @@ class BenchmarkPage(QWidget):
             "file",
         )
 
-        self.repeat_spin.setRange(1, 10000)
+        self.repeat_spin.setRange(
+            1, 10000
+        )
+
         self.repeat_spin.setValue(100)
 
         self.repeat_spin.setSuffix(" 次")
 
+        self.run_button.setObjectName(
+            "primaryButton"
+        )
+
         settings = QHBoxLayout()
 
-        settings.addWidget(QLabel("实验模式"))
-        settings.addWidget(self.mode_combo, 2)
+        settings.setSpacing(8)
 
-        settings.addWidget(QLabel("重复次数"))
-        settings.addWidget(self.repeat_spin, 1)
+        settings.addWidget(
+            QLabel("实验模式")
+        )
+
+        settings.addWidget(
+            self.mode_combo,
+            3,
+        )
+
+        settings.addWidget(
+            QLabel("重复次数")
+        )
+
+        settings.addWidget(
+            self.repeat_spin,
+            1,
+        )
+
+        settings.addWidget(
+            self.run_button,
+            2,
+        )
 
         layout.addLayout(settings)
 
-        # 文件选择区域。
+    def _build_file_row(
+        self,
+        layout: QVBoxLayout,
+    ) -> None:
+        """创建单文件实验选择区域。"""
+
         self.file_row = QWidget()
 
-        file_layout = QHBoxLayout(
+        row = QHBoxLayout(
             self.file_row
         )
 
-        file_layout.setContentsMargins(
+        row.setContentsMargins(
             0, 0, 0, 0
         )
 
@@ -395,72 +888,160 @@ class BenchmarkPage(QWidget):
             "请选择实验使用的 TXT 文件"
         )
 
-        file_layout.addWidget(
+        row.addWidget(
+            QLabel("实验文件")
+        )
+
+        row.addWidget(
             self.file_edit,
             1,
         )
 
-        file_layout.addWidget(
+        row.addWidget(
             self.browse_button
         )
 
-        layout.addWidget(self.file_row)
-
-        # 操作按钮。
-        self.run_button.setObjectName(
-            "primaryButton"
-        )
-
-        buttons = QHBoxLayout()
-
-        buttons.addWidget(
-            self.run_button,
-            3,
-        )
-
-        buttons.addWidget(
-            self.import_button,
-            1,
-        )
-
-        buttons.addWidget(
-            self.export_button,
-            1,
-        )
-
-        buttons.addWidget(
-            self.image_button,
-            1,
-        )
-
-        layout.addLayout(buttons)
-
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-
         layout.addWidget(
-            self.progress_bar
+            self.file_row
         )
 
-        # 实验统计卡片。
-        stats = QHBoxLayout()
+    def _build_actions(
+        self,
+        layout: QVBoxLayout,
+    ) -> None:
+        """创建数据来源及导入导出按钮。"""
 
-        for key, label in (
+        actions = QHBoxLayout()
+
+        self.source_label.setObjectName(
+            "subtitle"
+        )
+
+        actions.addWidget(
+            self.source_label
+        )
+
+        actions.addStretch()
+
+        actions.addWidget(
+            self.import_button
+        )
+
+        actions.addWidget(
+            self.export_button
+        )
+
+        actions.addWidget(
+            self.image_button
+        )
+
+        layout.addLayout(actions)
+
+    def _build_stats(
+        self,
+        layout: QVBoxLayout,
+    ) -> None:
+        """创建可折叠的实验统计区域。"""
+
+        header = QHBoxLayout()
+
+        title = QLabel("实验统计")
+
+        title.setStyleSheet(
+            "font-size: 14px;"
+            "font-weight: bold;"
+        )
+
+        header.addWidget(title)
+
+        header.addStretch()
+
+        header.addWidget(
+            self.toggle_stats_button
+        )
+
+        layout.addLayout(header)
+
+        row = QHBoxLayout(
+            self.stats_panel
+        )
+
+        row.setContentsMargins(
+            0, 0, 0, 0
+        )
+
+        row.setSpacing(8)
+
+        for key, name in (
             ("groups", "实验规模"),
             ("total", "累计建树次数"),
             ("integrity", "一致性校验"),
         ):
-            stats.addWidget(
+
+            row.addWidget(
                 self._create_stat_card(
                     key,
-                    label,
+                    name,
                 ),
                 1,
             )
 
-        layout.addLayout(stats)
+        layout.addWidget(
+            self.stats_panel
+        )
 
-        # 图表工具栏。
+    def _create_stat_card(
+        self,
+        key: str,
+        title: str,
+    ) -> QFrame:
+        """创建紧凑型统计卡片。"""
+
+        card = QFrame()
+
+        card.setObjectName(
+            "statCard"
+        )
+
+        layout = QVBoxLayout(card)
+
+        layout.setContentsMargins(
+            12, 6, 12, 6
+        )
+
+        layout.setSpacing(2)
+
+        name = QLabel(title)
+
+        name.setObjectName(
+            "subtitle"
+        )
+
+        value = QLabel("—")
+
+        value.setObjectName(
+            "statValue"
+        )
+
+        value.setStyleSheet(
+            "font-size: 20px;"
+            "font-weight: bold;"
+        )
+
+        layout.addWidget(name)
+
+        layout.addWidget(value)
+
+        self.stat_labels[key] = value
+
+        return card
+
+    def _build_chart_toolbar(
+        self,
+        layout: QVBoxLayout,
+    ) -> None:
+        """创建图表类型和统计指标选择栏。"""
+
         self.chart_combo.addItem(
             "趋势折线图",
             "line",
@@ -477,67 +1058,188 @@ class BenchmarkPage(QWidget):
             ("最短耗时", "min_ms"),
             ("最长耗时", "max_ms"),
         ):
+
             self.metric_combo.addItem(
                 label,
                 value,
             )
 
-        self.size_combo.setEnabled(False)
-
         toolbar = QHBoxLayout()
+
+        toolbar.setSpacing(8)
 
         toolbar.addWidget(
             self.chart_combo,
-            1,
+            2,
         )
 
         toolbar.addWidget(
             self.metric_combo,
-            1,
+            2,
         )
 
         toolbar.addWidget(
             self.size_combo,
+            2,
+        )
+
+        toolbar.addWidget(
+            self.fullscreen_button,
             1,
         )
 
         layout.addLayout(toolbar)
 
-        # 使用可调整分隔器，方便增大图表或表格区域。
-        splitter = QSplitter(
-            Qt.Orientation.Vertical
+    def _build_content(
+        self,
+        layout: QVBoxLayout,
+    ) -> None:
+        """创建图表和可调整的数据表区域。"""
+
+        self.chart_view.setRenderHint(
+            QPainter.RenderHint.Antialiasing
         )
 
-        self.chart_view.setMinimumHeight(160)
+        self.chart_view.setRenderHint(
+            QPainter.RenderHint.TextAntialiasing
+        )
 
-        splitter.addWidget(
-            self.chart_view
+        self.chart_view.setMinimumHeight(
+            260
+        )
+
+        self.chart_view.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
         )
 
         self._build_table()
 
-        splitter.addWidget(
-            self.table
+        table_panel = QWidget()
+
+        table_layout = QVBoxLayout(
+            table_panel
         )
 
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
-
-        splitter.setSizes([350, 220])
-
-        layout.addWidget(splitter, 1)
-
-        self.status_label.setObjectName(
-            "pageDescription"
+        table_layout.setContentsMargins(
+            0, 0, 0, 0
         )
 
-        self.status_label.setWordWrap(True)
+        table_layout.setSpacing(4)
+
+        header = QHBoxLayout()
+
+        title = QLabel("实验数据明细")
+
+        title.setStyleSheet(
+            "font-size: 14px;"
+            "font-weight: bold;"
+        )
+
+        self.record_label.setObjectName(
+            "subtitle"
+        )
+
+        header.addWidget(title)
+
+        header.addStretch()
+
+        header.addWidget(
+            self.record_label
+        )
+
+        table_layout.addLayout(header)
+
+        table_layout.addWidget(
+            self.table,
+            1,
+        )
+
+        self.splitter.setHandleWidth(6)
+
+        self.splitter.setChildrenCollapsible(
+            False
+        )
+
+        self.splitter.addWidget(
+            self.chart_view
+        )
+
+        self.splitter.addWidget(
+            table_panel
+        )
+
+        self.splitter.setStretchFactor(
+            0, 3
+        )
+
+        self.splitter.setStretchFactor(
+            1, 2
+        )
+
+        self.splitter.setSizes(
+            [420, 200]
+        )
 
         layout.addWidget(
-            self.status_label
+            self.splitter,
+            1,
         )
 
-        # 信号与槽。
+    def _build_table(self) -> None:
+        """初始化紧凑型实验数据表格。"""
+
+        self.table.setColumnCount(7)
+
+        self.table.setHorizontalHeaderLabels([
+            "符号数",
+            "数据结构",
+            "重复次数",
+            "平均(ms)",
+            "中位数(ms)",
+            "最小(ms)",
+            "最大(ms)",
+        ])
+
+        self.table.setAlternatingRowColors(
+            True
+        )
+
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger
+            .NoEditTriggers
+        )
+
+        self.table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior
+            .SelectRows
+        )
+
+        self.table.setWordWrap(False)
+
+        self.table.setMinimumHeight(90)
+
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+
+        header = self.table.verticalHeader()
+
+        header.setVisible(False)
+
+        header.setMinimumSectionSize(22)
+
+        header.setDefaultSectionSize(26)
+
+        header.setSectionResizeMode(
+            QHeaderView.ResizeMode.Fixed
+        )
+
+        self.table.setSortingEnabled(True)
+
+    def _connect_signals(self) -> None:
+        """集中管理界面信号与槽。"""
+
         self.mode_combo.currentIndexChanged.connect(
             self._update_mode
         )
@@ -574,109 +1276,61 @@ class BenchmarkPage(QWidget):
             self._update_chart
         )
 
-        self.export_button.setEnabled(False)
-        self.image_button.setEnabled(False)
-
-    def _create_stat_card(
-        self,
-        key: str,
-        title: str,
-    ) -> QFrame:
-        """创建实验统计卡片。"""
-
-        card = QFrame()
-
-        card.setObjectName("statCard")
-
-        layout = QVBoxLayout(card)
-
-        layout.setContentsMargins(
-            14, 10, 14, 10
+        self.toggle_stats_button.clicked.connect(
+            self._toggle_stats
         )
 
-        name = QLabel(title)
-        name.setObjectName("subtitle")
-
-        value = QLabel("—")
-        value.setObjectName("statValue")
-
-        value.setStyleSheet(
-            "font-size: 22px;"
+        self.fullscreen_button.clicked.connect(
+            self._open_fullscreen
         )
 
-        layout.addWidget(name)
-        layout.addWidget(value)
-
-        self.stat_labels[key] = value
-
-        return card
-
-    def _build_table(self) -> None:
-        """初始化性能实验统计表。"""
-
-        self.table.setColumnCount(7)
-
-        self.table.setHorizontalHeaderLabels([
-            "符号数",
-            "数据结构",
-            "重复次数",
-            "平均(ms)",
-            "中位数(ms)",
-            "最小(ms)",
-            "最大(ms)",
-        ])
-
-        self.table.setAlternatingRowColors(
-            True
-        )
-
-        self.table.setEditTriggers(
-            QAbstractItemView.EditTrigger
-            .NoEditTriggers
-        )
-
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior
-            .SelectRows
-        )
-
-        self.table.verticalHeader().setVisible(
-            False
-        )
-
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
-
-        self.table.setSortingEnabled(True)
-
-        self.table.setMinimumHeight(100)
+    # ==================== 页面交互 ====================
 
     @Slot()
-    def _update_mode(self) -> None:
-        """根据实验模式显示或隐藏文件选择区域。"""
+    def _toggle_stats(self) -> None:
+        """展开或收起统计信息。"""
 
-        mode = self.mode_combo.currentData()
+        if self.stats_panel.isHidden():
 
-        self.file_row.setVisible(
-            mode == "file"
-        )
+            self.stats_panel.show()
 
-        if mode == "multi":
-
-            self.run_button.setToolTip(
-                "测试 8、16、32、64、128、256 种符号"
+            self.toggle_stats_button.setText(
+                "收起统计 ▲"
             )
 
         else:
 
-            self.run_button.setToolTip(
-                "使用指定文本的实际字节频率表"
+            self.stats_panel.hide()
+
+            self.toggle_stats_button.setText(
+                "展开统计 ▼"
             )
 
     @Slot()
+    def _update_mode(self) -> None:
+        """根据实验模式显示文件选择区域。"""
+
+        is_file = (
+            self.mode_combo.currentData()
+            == "file"
+        )
+
+        self.file_row.setVisible(
+            is_file
+        )
+
+        self.run_button.setToolTip(
+            "使用指定文件的实际字节频率表"
+            if is_file
+            else "测试 8、16、32、64、128、256 种符号"
+        )
+
+    @Slot()
     def _select_file(self) -> None:
-        """选择单文件性能实验的输入文本。"""
+        """选择单文件性能实验文本。"""
+
+        if self.is_busy():
+            return
 
         filename, _ = QFileDialog.getOpenFileName(
             self,
@@ -686,11 +1340,16 @@ class BenchmarkPage(QWidget):
         )
 
         if filename:
-            self.file_edit.setText(filename)
+
+            self.file_edit.setText(
+                filename
+            )
+
+    # ==================== 实验任务管理 ====================
 
     @Slot()
     def _start_benchmark(self) -> None:
-        """检查实验参数并启动后台线程。"""
+        """检查参数并启动后台实验线程。"""
 
         if self.is_busy():
             return
@@ -723,7 +1382,8 @@ class BenchmarkPage(QWidget):
 
             if (
                 not source.is_file()
-                or source.suffix.lower() != ".txt"
+                or source.suffix.lower()
+                != ".txt"
             ):
 
                 QMessageBox.warning(
@@ -764,8 +1424,6 @@ class BenchmarkPage(QWidget):
 
         self._set_busy(True)
 
-        self.progress_bar.setValue(0)
-
         self.status_label.setText(
             "正在准备实验数据……"
         )
@@ -774,8 +1432,11 @@ class BenchmarkPage(QWidget):
 
         self.worker.start()
 
-    def _set_busy(self, busy: bool) -> None:
-        """统一控制后台实验期间的操作控件。"""
+    def _set_busy(
+        self,
+        busy: bool,
+    ) -> None:
+        """统一管理任务期间的控件状态。"""
 
         for widget in (
             self.mode_combo,
@@ -787,20 +1448,32 @@ class BenchmarkPage(QWidget):
             self.chart_combo,
             self.metric_combo,
         ):
-            widget.setEnabled(not busy)
 
-        self.size_combo.setEnabled(
+            widget.setEnabled(
+                not busy
+            )
+
+        has_results = (
             not busy
             and bool(self.results)
-            and self.chart_combo.currentData() == "bar"
         )
 
         self.export_button.setEnabled(
-            not busy and bool(self.results)
+            has_results
         )
 
         self.image_button.setEnabled(
-            not busy and bool(self.results)
+            has_results
+        )
+
+        self.fullscreen_button.setEnabled(
+            has_results
+        )
+
+        self.size_combo.setEnabled(
+            has_results
+            and self.chart_combo.currentData()
+            == "bar"
         )
 
         self.run_button.setText(
@@ -810,32 +1483,86 @@ class BenchmarkPage(QWidget):
         )
 
     def _clear_results(self) -> None:
-        """清除旧实验结果及图表。"""
+        """清除旧实验结果。"""
 
         self.results.clear()
 
         self.table.setRowCount(0)
 
+        self.record_label.setText(
+            "共 0 条记录"
+        )
+
+        self.source_label.setText(
+            "数据来源：暂无数据"
+        )
+
+        self.source_label.setStyleSheet("")
+
         self.size_combo.blockSignals(True)
+
         self.size_combo.clear()
+
         self.size_combo.blockSignals(False)
 
         for label in self.stat_labels.values():
-            label.setText("—")
 
-        self.export_button.setEnabled(False)
-        self.image_button.setEnabled(False)
+            label.setText("—")
 
         self.progress_bar.setValue(0)
 
         self._update_chart()
+
+        self._set_busy(
+            self.is_busy()
+        )
+
+    @Slot(str)
+    def _show_error(
+        self,
+        message: str,
+    ) -> None:
+        """显示后台实验异常。"""
+
+        self._clear_results()
+
+        self.status_label.setText(
+            f"实验失败：{message}"
+        )
+
+        QMessageBox.critical(
+            self,
+            "实验失败",
+            message,
+        )
+
+    @Slot()
+    def _on_finished(self) -> None:
+        """恢复界面并释放线程对象。"""
+
+        if self.worker is not None:
+
+            self.worker.deleteLater()
+
+            self.worker = None
+
+        self._set_busy(False)
+
+        self.busy_changed.emit(False)
+
+    def is_busy(self) -> bool:
+        """判断是否存在尚未结束的实验任务。"""
+
+        return self.worker is not None
+
+    # ==================== 实验结果展示 ====================
 
     @Slot(object)
     def _show_live_results(
         self,
         results: list[BenchmarkResult],
     ) -> None:
-        """显示本次实际实验的统计结果。"""
+        """显示本次真实实验数据。"""
 
         self._display_results(
             results,
@@ -847,7 +1574,13 @@ class BenchmarkPage(QWidget):
         results: list[BenchmarkResult],
         verified: bool,
     ) -> None:
-        """统一展示实时实验与历史导入数据。"""
+        """统一展示实时和历史实验结果。"""
+
+        if not results:
+
+            raise ValueError(
+                "没有可展示的实验数据"
+            )
 
         self.results = list(results)
 
@@ -869,15 +1602,36 @@ class BenchmarkPage(QWidget):
             f"{total:,}"
         )
 
-        # 导入的 CSV 只有计时数据，
-        # 不能证明本次程序重新验证过树结构。
         self.stat_labels["integrity"].setText(
             "通过"
             if verified
             else "未复验"
         )
 
+        if verified:
+
+            self.source_label.setText(
+                "数据来源：实时实验"
+            )
+
+            self.source_label.setStyleSheet(
+                "color: #65b99b;"
+                "font-size: 12px;"
+            )
+
+        else:
+
+            self.source_label.setText(
+                "数据来源：历史 CSV"
+            )
+
+            self.source_label.setStyleSheet(
+                "color: #e9b65a;"
+                "font-size: 12px;"
+            )
+
         self.size_combo.blockSignals(True)
+
         self.size_combo.clear()
 
         for size in sizes:
@@ -893,7 +1647,6 @@ class BenchmarkPage(QWidget):
 
         self.size_combo.blockSignals(False)
 
-        # 单一规模实验默认使用柱状图。
         self.chart_combo.blockSignals(True)
 
         self.chart_combo.setCurrentIndex(
@@ -903,6 +1656,7 @@ class BenchmarkPage(QWidget):
         self.chart_combo.blockSignals(False)
 
         self._fill_table()
+
         self._update_chart()
 
         self.progress_bar.setValue(100)
@@ -925,7 +1679,7 @@ class BenchmarkPage(QWidget):
         source = (
             "实时实验完成"
             if verified
-            else "历史实验数据导入完成"
+            else "历史数据导入完成"
         )
 
         self.status_label.setText(
@@ -937,9 +1691,11 @@ class BenchmarkPage(QWidget):
         )
 
     def _fill_table(self) -> None:
-        """填充数值可排序的实验结果表格。"""
+        """填充支持数值排序的实验表格。"""
 
-        self.table.setSortingEnabled(False)
+        self.table.setSortingEnabled(
+            False
+        )
 
         self.table.setRowCount(
             len(self.results)
@@ -953,10 +1709,10 @@ class BenchmarkPage(QWidget):
                 result.symbol_count,
                 QUEUE_NAMES[result.queue_type],
                 result.repeat,
-                round(result.mean_ms, 6),
-                round(result.median_ms, 6),
-                round(result.min_ms, 6),
-                round(result.max_ms, 6),
+                result.mean_ms,
+                result.median_ms,
+                result.min_ms,
+                result.max_ms,
             )
 
             for column, value in enumerate(
@@ -965,13 +1721,23 @@ class BenchmarkPage(QWidget):
 
                 item = QTableWidgetItem()
 
+                display_value = (
+                    round(value, 6)
+                    if isinstance(value, float)
+                    else value
+                )
+
                 item.setData(
                     Qt.ItemDataRole.DisplayRole,
-                    value,
+                    display_value,
                 )
 
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignCenter
+                )
+
+                item.setToolTip(
+                    str(value)
                 )
 
                 self.table.setItem(
@@ -980,15 +1746,23 @@ class BenchmarkPage(QWidget):
                     item,
                 )
 
-        self.table.setSortingEnabled(True)
+        self.table.setSortingEnabled(
+            True
+        )
 
         self.table.sortItems(
             0,
             Qt.SortOrder.AscendingOrder,
         )
 
+        self.record_label.setText(
+            f"共 {len(self.results)} 条记录"
+        )
+
+    # ==================== 图表创建 ====================
+
     def _create_chart(self) -> QChart:
-        """创建采用统一深色主题的 Qt 图表。"""
+        """创建统一深色主题的性能图表。"""
 
         chart = QChart()
 
@@ -997,15 +1771,55 @@ class BenchmarkPage(QWidget):
         )
 
         chart.setBackgroundBrush(
-            QColor("#25262b")
+            QColor(CHART_BACKGROUND)
+        )
+
+        chart.setBackgroundRoundness(5)
+
+        chart.setMargins(
+            QMargins(10, 8, 10, 8)
+        )
+
+        chart.layout().setContentsMargins(
+            0, 0, 0, 0
         )
 
         chart.setTitleBrush(
-            QColor("#dfe1e5")
+            QColor(TEXT_COLOR)
+        )
+
+        title_font = QFont(
+            "Microsoft YaHei UI"
+        )
+
+        title_font.setPixelSize(15)
+
+        title_font.setBold(True)
+
+        chart.setTitleFont(
+            title_font
         )
 
         chart.setAnimationOptions(
             QChart.AnimationOption.NoAnimation
+        )
+
+        chart.setPlotAreaBackgroundVisible(
+            True
+        )
+
+        chart.setPlotAreaBackgroundBrush(
+            QColor(PLOT_BACKGROUND)
+        )
+
+        legend_font = QFont(
+            "Microsoft YaHei UI"
+        )
+
+        legend_font.setPixelSize(12)
+
+        chart.legend().setFont(
+            legend_font
         )
 
         chart.legend().setAlignment(
@@ -1013,30 +1827,110 @@ class BenchmarkPage(QWidget):
         )
 
         chart.legend().setLabelColor(
-            QColor("#dfe1e5")
+            QColor(TEXT_COLOR)
         )
 
         return chart
 
-    @Slot()
-    def _update_chart(self) -> None:
-        """根据当前图表设置重新绘制实验数据。"""
+    def _style_axes(
+        self,
+        chart: QChart,
+    ) -> None:
+        """统一坐标轴字体和颜色。"""
+
+        label_font = QFont(
+            "Microsoft YaHei UI"
+        )
+
+        label_font.setPixelSize(11)
+
+        title_font = QFont(
+            "Microsoft YaHei UI"
+        )
+
+        title_font.setPixelSize(12)
+
+        for axis in chart.axes():
+
+            axis.setLabelsFont(
+                label_font
+            )
+
+            axis.setTitleFont(
+                title_font
+            )
+
+            axis.setLabelsColor(
+                QColor(AXIS_COLOR)
+            )
+
+            axis.setTitleBrush(
+                QColor(TEXT_COLOR)
+            )
+
+            axis.setGridLineColor(
+                QColor(GRID_COLOR)
+            )
+
+            axis.setLinePenColor(
+                QColor("#777b85")
+            )
+
+    def _create_y_axis(
+        self,
+        maximum: float,
+        headroom: float = 1.15,
+    ) -> QValueAxis:
+        """根据实际耗时设置纵坐标范围和精度。"""
+
+        axis = QValueAxis()
+
+        axis.setTitleText(
+            "建树耗时 (ms)"
+        )
+
+        upper = max(
+            0.000001,
+            maximum * headroom,
+        )
+
+        axis.setRange(
+            0,
+            upper,
+        )
+
+        axis.setTickCount(5)
+
+        axis.applyNiceNumbers()
+
+        upper = axis.max()
+
+        if upper < 0.001:
+
+            axis.setLabelFormat("%.7f")
+
+        elif upper < 0.01:
+
+            axis.setLabelFormat("%.5f")
+
+        elif upper < 0.1:
+
+            axis.setLabelFormat("%.4f")
+
+        elif upper < 1:
+
+            axis.setLabelFormat("%.3f")
+
+        else:
+
+            axis.setLabelFormat("%.2f")
+
+        return axis
+
+    def _build_current_chart(self) -> QChart:
+        """根据当前实验数据构建独立图表。"""
 
         chart = self._create_chart()
-
-        chart_type = (
-            self.chart_combo.currentData()
-        )
-
-        metric = str(
-            self.metric_combo.currentData()
-        )
-
-        self.size_combo.setEnabled(
-            bool(self.results)
-            and chart_type == "bar"
-            and not self.is_busy()
-        )
 
         if not self.results:
 
@@ -1046,9 +1940,15 @@ class BenchmarkPage(QWidget):
 
             chart.legend().hide()
 
-            self._replace_chart(chart)
+            return chart
 
-            return
+        metric = str(
+            self.metric_combo.currentData()
+        )
+
+        chart_type = (
+            self.chart_combo.currentData()
+        )
 
         if chart_type == "line":
 
@@ -1064,27 +1964,47 @@ class BenchmarkPage(QWidget):
                 metric,
             )
 
-        self._replace_chart(chart)
+        self._style_axes(chart)
 
-    def _replace_chart(
-        self,
-        chart: QChart,
-    ) -> None:
-        """替换图表并释放原图表对象。"""
+        return chart
+
+    @Slot()
+    def _update_chart(self) -> None:
+        """重新生成当前显示的性能图表。"""
+
+        is_bar = (
+            self.chart_combo.currentData()
+            == "bar"
+        )
+
+        self.size_combo.setVisible(
+            is_bar
+        )
+
+        self.size_combo.setEnabled(
+            is_bar
+            and bool(self.results)
+            and not self.is_busy()
+        )
+
+        chart = self._build_current_chart()
 
         old_chart = self.chart_view.chart()
 
         self.chart_view.setChart(chart)
 
         if old_chart is not None:
+
             old_chart.deleteLater()
+
+    # ==================== 折线图 ====================
 
     def _draw_line_chart(
         self,
         chart: QChart,
         metric: str,
     ) -> None:
-        """绘制不同符号规模下的耗时趋势。"""
+        """绘制不同符号规模下的性能趋势。"""
 
         chart.setTitle(
             "建树性能趋势 — "
@@ -1096,7 +2016,9 @@ class BenchmarkPage(QWidget):
             for row in self.results
         })
 
-        series_list: list[QLineSeries] = []
+        series_list: list[
+            QLineSeries
+        ] = []
 
         for name in QUEUE_TYPES:
 
@@ -1106,14 +2028,9 @@ class BenchmarkPage(QWidget):
                 QUEUE_NAMES[name]
             )
 
-            series.setPen(
-                QPen(
-                    QColor(QUEUE_COLORS[name]),
-                    2.5,
-                )
+            series.setPointsVisible(
+                True
             )
-
-            series.setPointsVisible(True)
 
             rows = sorted(
                 (
@@ -1133,6 +2050,15 @@ class BenchmarkPage(QWidget):
 
             chart.addSeries(series)
 
+            # 添加到图表之后设置颜色，
+            # 避免主题覆盖自定义样式。
+            series.setPen(
+                QPen(
+                    QColor(QUEUE_COLORS[name]),
+                    2.5,
+                )
+            )
+
             series_list.append(series)
 
         axis_x = QValueAxis()
@@ -1150,6 +2076,8 @@ class BenchmarkPage(QWidget):
                 sizes[0] + 1,
             )
 
+            axis_x.setTickCount(3)
+
         else:
 
             axis_x.setRange(
@@ -1157,24 +2085,15 @@ class BenchmarkPage(QWidget):
                 max(sizes),
             )
 
-        axis_x.setTickCount(5)
-
-        axis_y = QValueAxis()
-
-        axis_y.setTitleText(
-            "建树耗时 (ms)"
-        )
-
-        axis_y.setLabelFormat("%.3f")
+            axis_x.setTickCount(5)
 
         maximum = max(
             getattr(row, metric)
             for row in self.results
         )
 
-        axis_y.setRange(
-            0,
-            max(0.000001, maximum * 1.15),
+        axis_y = self._create_y_axis(
+            maximum
         )
 
         chart.addAxis(
@@ -1190,18 +2109,26 @@ class BenchmarkPage(QWidget):
         for series in series_list:
 
             series.attachAxis(axis_x)
+
             series.attachAxis(axis_y)
+
+    # ==================== 柱状图 ====================
 
     def _draw_bar_chart(
         self,
         chart: QChart,
         metric: str,
     ) -> None:
-        """绘制指定规模下的三种数据结构对比图。"""
+        """绘制指定符号规模的三种队列耗时。"""
 
         size = self.size_combo.currentData()
 
         if size is None:
+
+            chart.setTitle(
+                "请选择实验规模"
+            )
+
             return
 
         chart.setTitle(
@@ -1213,15 +2140,11 @@ class BenchmarkPage(QWidget):
 
         series.setBarWidth(0.65)
 
-        series.setLabelsVisible(True)
-        series.setLabelsFormat("@value")
-
-        series.setLabelsPosition(
-            QBarSeries.LabelsPosition
-            .LabelsOutsideEnd
-        )
-
         values: list[float] = []
+
+        bar_sets: list[
+            tuple[str, QBarSet]
+        ] = []
 
         for name in QUEUE_TYPES:
 
@@ -1249,22 +2172,47 @@ class BenchmarkPage(QWidget):
                 QUEUE_NAMES[name]
             )
 
-            bar.setColor(
-                QColor(QUEUE_COLORS[name])
-            )
-
-            bar.setLabelColor(
-                QColor("#dfe1e5")
-            )
-
             bar.append(value)
 
             series.append(bar)
+
+            bar_sets.append(
+                (name, bar)
+            )
 
         if not values:
             return
 
         chart.addSeries(series)
+
+        for name, bar in bar_sets:
+
+            bar.setColor(
+                QColor(QUEUE_COLORS[name])
+            )
+
+            bar.setLabelColor(
+                QColor(TEXT_COLOR)
+            )
+
+            font = QFont(
+                "Microsoft YaHei UI"
+            )
+
+            font.setPixelSize(11)
+
+            bar.setLabelFont(font)
+
+        series.setLabelsVisible(True)
+
+        series.setLabelsFormat("@value")
+
+        series.setLabelsPrecision(5)
+
+        series.setLabelsPosition(
+            QBarSeries.LabelsPosition
+            .LabelsOutsideEnd
+        )
 
         axis_x = QBarCategoryAxis()
 
@@ -1272,20 +2220,9 @@ class BenchmarkPage(QWidget):
             f"{size} 种符号"
         ])
 
-        axis_y = QValueAxis()
-
-        axis_y.setTitleText(
-            "建树耗时 (ms)"
-        )
-
-        axis_y.setLabelFormat("%.3f")
-
-        axis_y.setRange(
-            0,
-            max(
-                0.000001,
-                max(values) * 1.25,
-            ),
+        axis_y = self._create_y_axis(
+            max(values),
+            headroom=1.25,
         )
 
         chart.addAxis(
@@ -1299,11 +2236,51 @@ class BenchmarkPage(QWidget):
         )
 
         series.attachAxis(axis_x)
+
         series.attachAxis(axis_y)
+
+    # ==================== 全屏图表 ====================
+
+    @Slot()
+    def _open_fullscreen(self) -> None:
+        """使用独立图表对象进行全屏查看。"""
+
+        if (
+            not self.results
+            or self.is_busy()
+        ):
+            return
+
+        chart = self._build_current_chart()
+
+        description = (
+            self.source_label.text()
+            + " | "
+            + self.metric_combo.currentText()
+            + " | 单位：ms"
+        )
+
+        dialog = FullscreenChartDialog(
+            chart,
+            description,
+            self,
+        )
+
+        try:
+
+            dialog.showFullScreen()
+
+            dialog.exec()
+
+        finally:
+
+            dialog.deleteLater()
+
+    # ==================== CSV 导入导出 ====================
 
     @Slot()
     def _import_csv(self) -> None:
-        """导入历史性能实验 CSV 文件。"""
+        """导入并验证历史实验数据。"""
 
         if self.is_busy():
             return
@@ -1311,7 +2288,9 @@ class BenchmarkPage(QWidget):
         filename, _ = QFileDialog.getOpenFileName(
             self,
             "导入性能实验数据",
-            str(Path.cwd() / "experiments"),
+            str(
+                Path.cwd() / "experiments"
+            ),
             "CSV 文件 (*.csv)",
         )
 
@@ -1320,92 +2299,9 @@ class BenchmarkPage(QWidget):
 
         try:
 
-            results: list[BenchmarkResult] = []
-
-            seen: set[tuple[int, str]] = set()
-
-            with Path(filename).open(
-                "r",
-                newline="",
-                encoding="utf-8-sig",
-            ) as file:
-
-                reader = csv.DictReader(file)
-
-                if not set(CSV_FIELDS).issubset(
-                    reader.fieldnames or []
-                ):
-                    raise ValueError(
-                        "CSV 文件字段不符合实验格式"
-                    )
-
-                for row in reader:
-
-                    result = BenchmarkResult(
-                        symbol_count=int(
-                            row["symbol_count"]
-                        ),
-                        queue_type=row["queue_type"],
-                        repeat=int(row["repeat"]),
-                        mean_ms=float(row["mean_ms"]),
-                        median_ms=float(row["median_ms"]),
-                        min_ms=float(row["min_ms"]),
-                        max_ms=float(row["max_ms"]),
-                    )
-
-                    self._validate_row(result)
-
-                    key = (
-                        result.symbol_count,
-                        result.queue_type,
-                    )
-
-                    if key in seen:
-                        raise ValueError(
-                            "CSV 包含重复的实验记录"
-                        )
-
-                    seen.add(key)
-
-                    results.append(result)
-
-            if not results:
-                raise ValueError(
-                    "CSV 文件没有有效实验数据"
-                )
-
-            # 每种规模必须包含三种队列的实验结果，
-            # 且同规模重复次数应当一致。
-            sizes = {
-                row.symbol_count
-                for row in results
-            }
-
-            for size in sizes:
-
-                group = [
-                    row
-                    for row in results
-                    if row.symbol_count == size
-                ]
-
-                if {
-                    row.queue_type
-                    for row in group
-                } != set(QUEUE_TYPES):
-
-                    raise ValueError(
-                        f"{size} 种符号缺少完整的队列数据"
-                    )
-
-                if len({
-                    row.repeat
-                    for row in group
-                }) != 1:
-
-                    raise ValueError(
-                        "同规模实验的重复次数不一致"
-                    )
+            results = load_benchmark_csv(
+                Path(filename)
+            )
 
             self._display_results(
                 results,
@@ -1425,60 +2321,14 @@ class BenchmarkPage(QWidget):
                 str(error),
             )
 
-    @staticmethod
-    def _validate_row(
-        result: BenchmarkResult,
-    ) -> None:
-        """验证导入实验记录的合法性。"""
-
-        if not 1 <= result.symbol_count <= 256:
-            raise ValueError("符号数量非法")
-
-        if result.queue_type not in QUEUE_TYPES:
-            raise ValueError("未知的优先队列类型")
-
-        if result.repeat <= 0:
-            raise ValueError("重复次数非法")
-
-        values = (
-            result.mean_ms,
-            result.median_ms,
-            result.min_ms,
-            result.max_ms,
-        )
-
-        if any(
-            not math.isfinite(value)
-            or value < 0
-            for value in values
-        ):
-            raise ValueError(
-                "耗时数据必须为有限非负数"
-            )
-
-        if not (
-            result.min_ms
-            <= result.mean_ms
-            <= result.max_ms
-        ):
-            raise ValueError(
-                "平均耗时超出合法范围"
-            )
-
-        if not (
-            result.min_ms
-            <= result.median_ms
-            <= result.max_ms
-        ):
-            raise ValueError(
-                "中位数耗时超出合法范围"
-            )
-
     @Slot()
     def _export_csv(self) -> None:
-        """保存全部实验数据为 CSV 文件。"""
+        """导出全部性能实验数据。"""
 
-        if not self.results or self.is_busy():
+        if (
+            not self.results
+            or self.is_busy()
+        ):
             return
 
         filename, _ = QFileDialog.getSaveFileName(
@@ -1494,31 +2344,17 @@ class BenchmarkPage(QWidget):
         target = Path(filename)
 
         if target.suffix.lower() != ".csv":
-            target = target.with_suffix(".csv")
+
+            target = target.with_suffix(
+                ".csv"
+            )
 
         try:
 
-            with target.open(
-                "x",
-                newline="",
-                encoding="utf-8-sig",
-            ) as file:
-
-                writer = csv.writer(file)
-
-                writer.writerow(CSV_FIELDS)
-
-                for result in self.results:
-
-                    writer.writerow([
-                        result.symbol_count,
-                        result.queue_type,
-                        result.repeat,
-                        result.mean_ms,
-                        result.median_ms,
-                        result.min_ms,
-                        result.max_ms,
-                    ])
+            save_benchmark_csv(
+                target,
+                self.results,
+            )
 
             QMessageBox.information(
                 self,
@@ -1534,17 +2370,32 @@ class BenchmarkPage(QWidget):
                 str(error),
             )
 
+    # ==================== 高清 PNG 导出 ====================
+
     @Slot()
     def _export_image(self) -> None:
-        """将当前显示的性能图表导出为 PNG。"""
+        """独立渲染性能图表并导出高清 PNG。"""
 
-        if not self.results or self.is_busy():
+        if (
+            not self.results
+            or self.is_busy()
+        ):
             return
+
+        chart_type = (
+            self.chart_combo.currentData()
+        )
+
+        default_name = (
+            "benchmark_line.png"
+            if chart_type == "line"
+            else "benchmark_bar.png"
+        )
 
         filename, _ = QFileDialog.getSaveFileName(
             self,
-            "导出性能图表",
-            "benchmark_chart.png",
+            "导出高清性能图表",
+            default_name,
             "PNG 图片 (*.png)",
         )
 
@@ -1554,7 +2405,10 @@ class BenchmarkPage(QWidget):
         target = Path(filename)
 
         if target.suffix.lower() != ".png":
-            target = target.with_suffix(".png")
+
+            target = target.with_suffix(
+                ".png"
+            )
 
         if target.exists():
 
@@ -1566,60 +2420,153 @@ class BenchmarkPage(QWidget):
 
             return
 
-        pixmap = self.chart_view.grab()
+        chart = self._build_current_chart()
 
-        if pixmap.save(
-            str(target),
-            "PNG",
-        ):
+        export_view = QChartView(chart)
 
-            QMessageBox.information(
-                self,
-                "导出成功",
-                f"图表已保存至：\n{target}",
-            )
+        logical_width = 1200
+        logical_height = 720
 
-        else:
+        scale = 2
+
+        width = logical_width * scale
+        height = logical_height * scale
+
+        image = QImage(
+            width,
+            height,
+            QImage.Format.Format_ARGB32,
+        )
+
+        if image.isNull():
+
+            export_view.deleteLater()
 
             QMessageBox.warning(
                 self,
                 "导出失败",
-                "无法保存图表图片。",
+                "无法分配图片内存。",
             )
 
-    @Slot(str)
-    def _show_error(
-        self,
-        message: str,
-    ) -> None:
-        """显示实验失败信息并重置结果。"""
+            return
 
-        self._clear_results()
-
-        self.status_label.setText(
-            f"实验失败：{message}"
+        image.fill(
+            QColor(CHART_BACKGROUND)
         )
 
-        QMessageBox.critical(
-            self,
-            "实验失败",
-            message,
-        )
+        painter = QPainter()
 
-    @Slot()
-    def _on_finished(self) -> None:
-        """恢复界面操作并释放后台线程。"""
+        try:
 
-        if self.worker is not None:
+            export_view.resize(
+                logical_width,
+                logical_height,
+            )
 
-            self.worker.deleteLater()
-            self.worker = None
+            export_view.ensurePolished()
 
-        self._set_busy(False)
+            chart.resize(
+                logical_width,
+                logical_height,
+            )
 
-        self.busy_changed.emit(False)
+            chart.layout().activate()
 
-    def is_busy(self) -> bool:
-        """判断当前是否存在后台实验任务。"""
+            if not painter.begin(image):
 
-        return self.worker is not None
+                raise RuntimeError(
+                    "无法初始化图表渲染器"
+                )
+
+            painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing
+            )
+
+            painter.setRenderHint(
+                QPainter.RenderHint.TextAntialiasing
+            )
+
+            export_view.scene().render(
+                painter,
+                QRectF(
+                    0, 0,
+                    width, height,
+                ),
+                chart.sceneBoundingRect(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+            )
+
+        except Exception as error:
+
+            QMessageBox.warning(
+                self,
+                "导出失败",
+                str(error),
+            )
+
+            return
+
+        finally:
+
+            if painter.isActive():
+
+                painter.end()
+
+            export_view.deleteLater()
+
+        try:
+
+            # 使用独占创建模式保护已有图片。
+            # 先在内存中完成 PNG 编码。
+            from PySide6.QtCore import (
+                QByteArray,
+                QBuffer,
+                QIODevice,
+            )
+
+            content = QByteArray()
+
+            buffer = QBuffer(content)
+
+            if not buffer.open(
+                QIODevice.OpenModeFlag.WriteOnly
+            ):
+
+                raise OSError(
+                    "无法初始化图片缓冲区"
+                )
+
+            try:
+
+                if not image.save(
+                    buffer,
+                    "PNG",
+                ):
+
+                    raise OSError(
+                        "PNG 图片编码失败"
+                    )
+
+            finally:
+
+                buffer.close()
+
+            with target.open("xb") as file:
+
+                file.write(bytes(content))
+
+            QMessageBox.information(
+                self,
+                "导出成功",
+                f"性能图表已保存至：\n"
+                f"{target}\n\n"
+                f"图片尺寸：{width} × {height}",
+            )
+
+        except OSError as error:
+
+            QMessageBox.warning(
+                self,
+                "导出失败",
+                str(error),
+            )
