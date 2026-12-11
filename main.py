@@ -18,8 +18,13 @@ from services.codec_service import (
 
 from services.benchmark_service import (
     QUEUE_TYPES,
+    ALL_QUEUE_TYPES,
     benchmark_file,
+    save_benchmark_csv,
 )
+
+
+from services.tree_service import TREE_TYPES
 
 
 # ==================== 文件压缩 ====================
@@ -29,6 +34,8 @@ def compress_file(
     source: Path,
     target: Path,
     queue_type: str = "heap",
+    *,
+    tree_type: str = "pointer",
 ) -> None:
     """调用公共压缩服务并显示统计结果。"""
 
@@ -36,6 +43,7 @@ def compress_file(
         source,
         target,
         queue_type,
+        tree_type=tree_type,
     )
 
     original_size = result["original_size"]
@@ -57,6 +65,8 @@ def compress_file(
         f"建树耗时 {result['tree_ms']:.3f} ms"
         f"（{queue_type}）"
     )
+
+    print(f"树存储方式：{tree_type}")
 
     if original_size > 0:
 
@@ -121,15 +131,22 @@ def compress_file(
 def decompress_file(
     source: Path,
     target: Path,
+    *,
+    queue_type: str = "heap",
+    tree_type: str = "pointer",
 ) -> None:
     """调用公共解压服务并显示统计结果。"""
 
     result = decompress_service(
         source,
         target,
+        queue_type=queue_type,
+        tree_type=tree_type,
     )
 
     print("\n========== 解压完成 ==========")
+    print(f"优先队列：{queue_type}")
+    print(f"树存储方式：{tree_type}")
 
     print(f"输入文件：{source}")
 
@@ -166,19 +183,38 @@ def decompress_file(
 def benchmark(
     source: Path,
     repeat: int = 100,
+    *,
+    queue_type: str = "legacy",
+    tree_type: str = "pointer",
+    csv_path: Path | None = None,
 ) -> None:
     """调用公共实验服务并打印统计结果。"""
+
+    if queue_type == "legacy":
+        queues = QUEUE_TYPES
+    elif queue_type == "all":
+        queues = ALL_QUEUE_TYPES
+    elif queue_type == "heap":
+        queues = ("heap",)
+    else:
+        raise ValueError(f"未知的优先队列类型：{queue_type}")
 
     results = benchmark_file(
         source,
         repeat,
         allow_empty=True,
+        queue_types=queues,
+        tree_type=tree_type,
     )
 
     names = {
         "heap": "MinHeapQueue",
         "list": "UnsortedListQueue",
         "linked": "SortedLinkedQueue",
+        "circular": "CircularSinglyLinkedQueue",
+        "doubly": "DoublyLinkedQueue",
+        "circular_doubly": "CircularDoublyLinkedQueue",
+        "static": "StaticLinkedQueue",
     }
 
     print(
@@ -199,6 +235,7 @@ def benchmark(
         f"每种实现重复次数：{repeat}"
     )
 
+    print(f"树存储方式：{tree_type}")
     print("计时范围：仅哈夫曼树构建")
 
     print("建树结果一致性：通过")
@@ -206,26 +243,30 @@ def benchmark(
     print()
 
     print(
-        f"{'Queue':<22}"
+        f"{'Queue':<32}"
         f"{'Mean(ms)':>12}"
         f"{'Median(ms)':>14}"
         f"{'Min(ms)':>12}"
         f"{'Max(ms)':>12}"
     )
 
-    print("-" * 72)
+    print("-" * 82)
 
     for result in results:
 
         print(
-            f"{names[result.queue_type]:<22}"
+            f"{names[result.queue_type]:<32}"
             f"{result.mean_ms:>12.6f}"
             f"{result.median_ms:>14.6f}"
             f"{result.min_ms:>12.6f}"
             f"{result.max_ms:>12.6f}"
         )
 
-    print("-" * 72)
+    print("-" * 82)
+
+    if csv_path is not None:
+        save_benchmark_csv(csv_path, results)
+        print(f"CSV 已保存：{csv_path}")
 
     fastest = min(
         results,
@@ -278,9 +319,14 @@ def create_parser() -> argparse.ArgumentParser:
 
     encode_parser.add_argument(
         "--queue",
-        choices=QUEUE_TYPES,
+        choices=ALL_QUEUE_TYPES,
         default="heap",
         help="优先队列类型，默认 heap",
+    )
+
+    encode_parser.add_argument(
+        "--tree", choices=TREE_TYPES, default="pointer",
+        help="树存储方式，pointer 为链式，array 为静态数组",
     )
 
     # 解压命令。
@@ -302,10 +348,19 @@ def create_parser() -> argparse.ArgumentParser:
         help="输出 TXT 文件路径",
     )
 
+    decode_parser.add_argument(
+        "--queue", choices=ALL_QUEUE_TYPES, default="heap",
+        help="优先队列类型，默认 heap",
+    )
+    decode_parser.add_argument(
+        "--tree", choices=TREE_TYPES, default="pointer",
+        help="树存储方式，默认 pointer",
+    )
+
     # 性能实验命令。
     bench_parser = subparsers.add_parser(
         "bench",
-        help="对比三种优先队列建树性能",
+        help="对比优先队列建树性能",
     )
 
     bench_parser.add_argument(
@@ -319,6 +374,19 @@ def create_parser() -> argparse.ArgumentParser:
         type=int,
         default=100,
         help="重复实验次数，默认 100",
+    )
+
+    bench_parser.add_argument(
+        "--queue", choices=("legacy", "all", "heap"),
+        default="legacy", help="默认 legacy（原三种队列），all 为全部七种，heap 为单独最小堆",
+    )
+    bench_parser.add_argument(
+        "--tree", choices=TREE_TYPES, default="pointer",
+        help="树存储方式，默认 pointer",
+    )
+    bench_parser.add_argument(
+        "--csv", type=Path,
+        help="导出 CSV（仅 legacy、all、heap；不覆盖已有文件）",
     )
 
     return parser
@@ -349,6 +417,7 @@ def main(
                 args.input,
                 target,
                 args.queue,
+                tree_type=args.tree,
             )
 
         elif args.command == "decode":
@@ -361,6 +430,8 @@ def main(
             decompress_file(
                 args.input,
                 target,
+                queue_type=args.queue,
+                tree_type=args.tree,
             )
 
         elif args.command == "bench":
@@ -368,6 +439,9 @@ def main(
             benchmark(
                 args.input,
                 args.repeat,
+                queue_type=args.queue,
+                tree_type=args.tree,
+                csv_path=args.csv,
             )
 
     except (
