@@ -26,6 +26,7 @@ class CodecWorker(QThread):
         target: Path,
         is_encode: bool,
         queue_type: str = "heap",
+        tree_type: str = "pointer",
     ) -> None:
 
         super().__init__()
@@ -37,6 +38,7 @@ class CodecWorker(QThread):
         self.is_encode = is_encode
 
         self.queue_type = queue_type
+        self.tree_type = tree_type
 
     def run(self) -> None:
         """调用公共业务服务并返回任务结果。"""
@@ -49,6 +51,7 @@ class CodecWorker(QThread):
                     source=self.source,
                     target=self.target,
                     queue_type=self.queue_type,
+                    tree_type=self.tree_type,
                     log=self.log.emit,
                 )
 
@@ -58,6 +61,7 @@ class CodecWorker(QThread):
                     source=self.source,
                     target=self.target,
                     queue_type=self.queue_type,
+                    tree_type=self.tree_type,
                     log=self.log.emit,
                 )
 

@@ -224,15 +224,18 @@ class MainWindow(QMainWindow):
             page.navigate_requested.connect(
                 self._navigate_with_file
             )
+            page.navigate_with_tree_requested.connect(self._navigate_with_file)
 
     # ==================== 页面联动 ====================
 
     @Slot(str, str, str)
+    @Slot(str, str, str, str)
     def _navigate_with_file(
         self,
         destination: str,
         filename: str,
         queue_type: str,
+        tree_type: str = "pointer",
     ) -> None:
         """向目标页面传递文件及优先队列参数。"""
 
@@ -283,6 +286,7 @@ class MainWindow(QMainWindow):
             target.set_input_file(
                 filename,
                 queue_type,
+                tree_type,
             )
 
             index = self.pages.indexOf(

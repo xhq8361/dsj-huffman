@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from ui.queue_options import populate_queue_combo
+from ui.tree_options import populate_tree_combo
 from services.analysis_service import (
     SymbolInfo,
     AnalysisResult,
@@ -38,12 +39,14 @@ class AnalysisWorker(QThread):
         self,
         source: Path,
         queue_type: str,
+        tree_type: str = "pointer",
     ) -> None:
 
         super().__init__()
 
         self.source = source
         self.queue_type = queue_type
+        self.tree_type = tree_type
 
     def run(self) -> None:
         """执行分析并返回结果。"""
@@ -51,6 +54,7 @@ class AnalysisWorker(QThread):
             result = analyze_file(
                 self.source,
                 self.queue_type,
+                tree_type=self.tree_type,
             )
             self.succeeded.emit(result)
         except Exception as error:
@@ -60,6 +64,7 @@ class AnalysisPage(QWidget):
     """编码频率表与理论统计指标展示页面。"""
     busy_changed = Signal(bool)
     navigate_requested = Signal(str, str, str)
+    navigate_with_tree_requested = Signal(str, str, str, str)
     def __init__(self) -> None:
 
         super().__init__()
@@ -75,6 +80,7 @@ class AnalysisPage(QWidget):
         )
 
         self.queue_combo = QComboBox()
+        self.tree_combo = QComboBox()
 
         self.run_button = QPushButton(
             "开始分析"
@@ -180,6 +186,11 @@ class AnalysisPage(QWidget):
 
         # 将队列选择与操作按钮合并到同一行。
         populate_queue_combo(self.queue_combo)
+        populate_tree_combo(self.tree_combo)
+        tree_controls = QHBoxLayout()
+        tree_controls.addWidget(QLabel("树存储方式"))
+        tree_controls.addWidget(self.tree_combo, 1)
+        layout.addLayout(tree_controls)
 
         self.run_button.setObjectName(
             "primaryButton"
@@ -317,6 +328,7 @@ class AnalysisPage(QWidget):
         self.queue_combo.currentIndexChanged.connect(
             self._invalidate_result
         )
+        self.tree_combo.currentIndexChanged.connect(self._invalidate_result)
 
     def _build_stats(self) -> None:
         """创建紧凑的六项统计卡片。"""
@@ -716,6 +728,7 @@ class AnalysisPage(QWidget):
         self.worker = AnalysisWorker(
             source,
             queue_type,
+            str(self.tree_combo.currentData()),
         )
 
         self.worker.succeeded.connect(
@@ -762,6 +775,7 @@ class AnalysisPage(QWidget):
         self.queue_combo.setEnabled(
             not busy
         )
+        self.tree_combo.setEnabled(not busy)
 
         self.export_button.setEnabled(
             not busy
@@ -1042,6 +1056,7 @@ class AnalysisPage(QWidget):
         self,
         filename: str,
         queue_type: str = "heap",
+        tree_type: str = "pointer",
     ) -> None:
         """接收其他页面传入的分析文件。"""
 
@@ -1071,6 +1086,10 @@ class AnalysisPage(QWidget):
         self.input_edit.setText(
             str(source)
         )
+
+        tree_index = self.tree_combo.findData(tree_type)
+        if tree_index >= 0:
+            self.tree_combo.setCurrentIndex(tree_index)
 
         index = self.queue_combo.findData(
             queue_type
@@ -1110,9 +1129,10 @@ class AnalysisPage(QWidget):
 
             return
 
-        self.navigate_requested.emit(
-            "tree",
-            str(source.absolute()),
-            str(self.queue_combo.currentData()),
-        )
+        queue_type = str(self.queue_combo.currentData())
+        tree_type = str(self.tree_combo.currentData())
+        if tree_type == "pointer":
+            self.navigate_requested.emit("tree", str(source.absolute()), queue_type)
+        else:
+            self.navigate_with_tree_requested.emit("tree", str(source.absolute()), queue_type, tree_type)
 
