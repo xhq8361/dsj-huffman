@@ -20,76 +20,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMessageBox,
 )
-
+from services.file_service import (
+    path_exists,
+    unique_path,
+    same_file,
+    publish_file,
+    format_size,
+)
 from ui.worker import CodecWorker
-
-
-# ==================== 文件路径工具 ====================
-
-
-def path_exists(path: Path) -> bool:
-    """检查路径是否存在，包括失效的符号链接。"""
-
-    return os.path.lexists(path)
-
-
-def unique_path(path: Path) -> Path:
-    """生成不与已有文件冲突的新路径。"""
-
-    if not path_exists(path):
-        return path
-
-    index = 1
-
-    while True:
-        candidate = path.with_name(
-            f"{path.stem} ({index}){path.suffix}"
-        )
-
-        if not path_exists(candidate):
-            return candidate
-
-        index += 1
-
-
-def same_file(source: Path, target: Path) -> bool:
-    """判断两个路径是否指向同一个文件。"""
-
-    if source.resolve() == target.resolve():
-        return True
-
-    if target.exists():
-        return source.samefile(target)
-
-    return False
-
-
-def publish_file(
-    temporary: Path,
-    target: Path,
-    overwrite: bool = False,
-) -> None:
-    """将成功生成的临时文件发布到最终路径。"""
-
-    if not temporary.is_file():
-        raise FileNotFoundError(
-            "后台任务未生成有效的输出文件"
-        )
-
-    if overwrite:
-        # 不提前删除旧文件。
-        # 临时文件位于同一文件系统，可直接替换。
-        os.replace(temporary, target)
-
-    elif os.name == "nt":
-        # Windows 下 rename 不会覆盖已有目标。
-        os.rename(temporary, target)
-
-    else:
-        # 在支持硬链接的其他平台上，
-        # 使用独占目标名称的发布方式。
-        os.link(temporary, target)
-        temporary.unlink()
 
 
 # ==================== 文件冲突处理 ====================
@@ -1202,29 +1140,11 @@ class CodecPage(QWidget):
         )
 
     @staticmethod
+    @staticmethod
     def _format_size(size: int) -> str:
         """格式化文件大小。"""
 
-        if size >= 1024 ** 3:
-
-            return (
-                f"{size / 1024 ** 3:.2f} GiB"
-            )
-
-        if size >= 1024 ** 2:
-
-            return (
-                f"{size / 1024 ** 2:.2f} MiB"
-            )
-
-        if size >= 1024:
-
-            return (
-                f"{size / 1024:.2f} KiB"
-            )
-
-        return f"{size} B"
-
+        return format_size(size)
     def is_busy(self) -> bool:
         """判断当前页面是否存在后台任务。"""
 

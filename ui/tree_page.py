@@ -46,11 +46,9 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
-from main import read_text
-from codfile import read_cod
+from services.file_service import read_frequencies
+from services.analysis_service import display_symbol
 from huffman import Node, build_tree
-from ui.analysis_page import display_symbol
-
 
 # ==================== 绘图配置 ====================
 
@@ -75,6 +73,7 @@ VERTICAL_SPACING = 140
 # ==================== 后台线程 ====================
 
 
+
 class TreeWorker(QThread):
     """后台读取文件并构建哈夫曼树。"""
 
@@ -86,29 +85,20 @@ class TreeWorker(QThread):
         source: Path,
         queue_type: str,
     ) -> None:
+
         super().__init__()
 
         self.source = source
         self.queue_type = queue_type
 
     def run(self) -> None:
-        """构建真实哈夫曼树。"""
+        """调用公共业务服务并构建哈夫曼树。"""
 
         try:
-            suffix = self.source.suffix.lower()
 
-            if suffix == ".txt":
-                freqs = dict(
-                    Counter(read_text(self.source))
-                )
-
-            elif suffix == ".cod":
-                freqs = read_cod(self.source).freqs
-
-            else:
-                raise ValueError(
-                    "仅支持 TXT 和 COD 文件"
-                )
+            freqs = read_frequencies(
+                self.source
+            )
 
             start = perf_counter_ns()
 
@@ -127,7 +117,9 @@ class TreeWorker(QThread):
             )
 
         except Exception as error:
+
             self.failed.emit(str(error))
+
 
 
 # ==================== 图形视图 ====================

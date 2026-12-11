@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 from time import perf_counter_ns
-
+from services.file_service import read_text
 from codfile import (
     MAX_UINT32,
     CodFormatError,
@@ -25,24 +25,6 @@ from huffman import (
 
 
 QUEUE_TYPES = ("heap", "list", "linked")
-
-
-def read_text(path: Path) -> bytes:
-    """读取 UTF-8 文本的原始字节，非法文本引发 ValueError。"""
-
-    if path.suffix.lower() != ".txt":
-        raise ValueError("输入文件必须为 .txt 文本文件")
-
-    if path.stat().st_size > MAX_UINT32:
-        raise ValueError("原始文件大小超出 HUF1 格式限制")
-
-    data = path.read_bytes()
-
-    # 只验证文本编码，不重新编码，以保留原始换行符和字节内容。
-    data.decode("utf-8")
-
-    return data
-
 
 def check_output(
     source: Path,

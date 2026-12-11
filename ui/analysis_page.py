@@ -1,16 +1,7 @@
-
 """哈夫曼编码分析页面。"""
-
 import csv
-
-from collections import Counter
-from dataclasses import dataclass
-from math import log2
 from pathlib import Path
-from time import perf_counter_ns
-
 from PySide6.QtCore import Qt, QThread, Signal, Slot
-
 from PySide6.QtWidgets import (
     QWidget,
     QLabel,
@@ -31,183 +22,17 @@ from PySide6.QtWidgets import (
     QSplitter,
     QSizePolicy,
 )
-
-from main import read_text
-from codfile import read_cod
-from huffman import build_tree, build_codes
-
-
-# ==================== 数据结构 ====================
-
-
-@dataclass(frozen=True)
-class SymbolInfo:
-    """单个字节符号的编码分析结果。"""
-
-    symbol: int
-    frequency: int
-    probability: float
-    code: str
-    length: int
-
-
-@dataclass(frozen=True)
-class AnalysisResult:
-    """一次完整的哈夫曼编码分析结果。"""
-
-    source: str
-    total: int
-    symbol_count: int
-    entropy: float
-    average_length: float
-    efficiency: float
-    weighted_path_length: int
-    encoded_bits: int
-    tree_ms: float
-    rows: tuple[SymbolInfo, ...]
-
-
-# ==================== 编码分析 ====================
-
-
-def display_symbol(symbol: int) -> str:
-    """将字节符号转换为可读形式。"""
-
-    special = {
-        0: "NUL",
-        9: "TAB",
-        10: "LF（换行）",
-        13: "CR（回车）",
-        32: "SPACE（空格）",
-    }
-
-    if symbol in special:
-        return special[symbol]
-
-    if 33 <= symbol <= 126:
-        return chr(symbol)
-
-    return f"0x{symbol:02X}"
-
-
-def analyze_file(
-    source: Path,
-    queue_type: str = "heap",
-) -> AnalysisResult:
-    """读取频率信息并计算哈夫曼编码统计指标。"""
-
-    suffix = source.suffix.lower()
-
-    if suffix == ".txt":
-
-        freqs = dict(
-            Counter(read_text(source))
-        )
-
-    elif suffix == ".cod":
-
-        freqs = read_cod(source).freqs
-
-    else:
-
-        raise ValueError(
-            "仅支持 TXT 和 COD 文件"
-        )
-
-    total = sum(freqs.values())
-
-    start = perf_counter_ns()
-
-    root = build_tree(
-        freqs,
-        queue_type,
-    )
-
-    tree_ms = (
-        perf_counter_ns() - start
-    ) / 1_000_000
-
-    codes = build_codes(root)
-
-    rows: list[SymbolInfo] = []
-
-    entropy = 0.0
-    encoded_bits = 0
-
-    for symbol, frequency in freqs.items():
-
-        probability = frequency / total
-
-        code = codes[symbol]
-
-        length = len(code)
-
-        entropy -= (
-            probability * log2(probability)
-        )
-
-        encoded_bits += frequency * length
-
-        rows.append(
-            SymbolInfo(
-                symbol=symbol,
-                frequency=frequency,
-                probability=probability,
-                code=code,
-                length=length,
-            )
-        )
-
-    average_length = (
-        encoded_bits / total
-        if total
-        else 0.0
-    )
-
-    efficiency = (
-        entropy / average_length * 100
-        if average_length
-        else 0.0
-    )
-
-    # 单符号树的 WPL 为 0，
-    # 实际编码按格式约定使用一位 0。
-    weighted_path_length = (
-        encoded_bits
-        if len(freqs) > 1
-        else 0
-    )
-
-    rows.sort(
-        key=lambda row: (
-            -row.frequency,
-            row.symbol,
-        )
-    )
-
-    return AnalysisResult(
-        source=str(source),
-        total=total,
-        symbol_count=len(freqs),
-        entropy=entropy,
-        average_length=average_length,
-        efficiency=efficiency,
-        weighted_path_length=weighted_path_length,
-        encoded_bits=encoded_bits,
-        tree_ms=tree_ms,
-        rows=tuple(rows),
-    )
-
-
+from services.analysis_service import (
+    SymbolInfo,
+    AnalysisResult,
+    display_symbol,
+    analyze_file,
+)
 # ==================== 后台线程 ====================
-
-
 class AnalysisWorker(QThread):
     """在后台执行编码分析。"""
-
     succeeded = Signal(object)
     failed = Signal(str)
-
     def __init__(
         self,
         source: Path,
@@ -221,27 +46,17 @@ class AnalysisWorker(QThread):
 
     def run(self) -> None:
         """执行分析并返回结果。"""
-
         try:
-
             result = analyze_file(
                 self.source,
                 self.queue_type,
             )
-
             self.succeeded.emit(result)
-
         except Exception as error:
-
             self.failed.emit(str(error))
-
-
 # ==================== 分析页面 ====================
-
-
 class AnalysisPage(QWidget):
     """编码频率表与理论统计指标展示页面。"""
-
     busy_changed = Signal(bool)
     navigate_requested = Signal(str, str, str)
     def __init__(self) -> None:
