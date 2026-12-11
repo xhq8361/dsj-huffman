@@ -1,197 +1,442 @@
-# 哈夫曼编码 / 译码器
 
-数据结构课程设计 · 选题 4.5 · 计算机科学与技术（专升本）
+# Huffman Studio
 
-一个纯哈夫曼的无损压缩工具：把文本文件压成 `.cod`，再从 `.cod` 还原成文本。
-不加密，不调用第三方压缩库，算法全部自己实现。
+基于哈夫曼编码的文本无损压缩与数据结构可视化实验平台。
 
----
+![Python](https://img.shields.io/badge/Python-3.15-blue)
+![PySide6](https://img.shields.io/badge/GUI-PySide6-green)
+![Tests](https://img.shields.io/badge/Tests-318%20passed-brightgreen)
+![Version](https://img.shields.io/badge/Version-1.0.0-orange)
+![Platform](https://img.shields.io/badge/Platform-Windows-blue)
 
-## 1. 功能
+## 1. 项目简介
 
-| 动作 | 输入 | 输出 | 说明 |
-| --- | --- | --- | --- |
-| encode | `a.txt` | `a.cod` | 统计字符频率 → 建哈夫曼树 → 生成码表 → 位流打包 |
-| decode | `a.cod` | `a.txt` | 读文件头重建树 → 按位走树 → 还原字节 |
-| bench | 同一份文本 | 终端表格 | 不同优先队列实现的建树耗时对比 |
+Huffman Studio 是一个面向数据结构课程设计的文本无损压缩系统。
 
-只处理文本。二进制文件不做支持，遇到非法字节序列直接报错退出。
+项目以哈夫曼编码算法为核心，自主实现三种优先队列、
+哈夫曼树构建、编码生成、位级读写以及自定义压缩文件格式。
 
----
+在传统命令行压缩程序的基础上，项目使用 PySide6
+构建图形用户界面，支持编码分析、哈夫曼树可视化、
+数据结构性能对比和实验结果导出。
 
-## 2. 环境
+通过统一的业务服务层，实现命令行、图形界面及独立实验脚本
+之间的业务逻辑复用，并建立完整的自动化测试体系。
 
-- Python 3.15.3（全局解释器 `I:\python\python.exe`）
-- 项目虚拟环境 `F:\dsj-huffman\.venv`，Python 3.15.3
-- 第三方依赖：仅 `pytest`（测试用），运行时只用标准库
-- 标准库用到：`heapq`、`collections.Counter`、`struct`、`zlib`（CRC32）、`argparse`
+## 2. 主要功能
 
-创建环境：
+### 2.1 文件压缩
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m ensurepip --upgrade
-.\.venv\Scripts\python.exe -m pip install pytest
-```
+- 支持 UTF-8 TXT 文本文件。
+- 支持三种优先队列构建哈夫曼树。
+- 自定义 HUF1 压缩文件格式。
+- 位级编码及二进制数据存储。
+- 显示压缩前后文件大小、压缩率及运行耗时。
+- 支持覆盖确认、自动重命名和取消操作。
 
----
+### 2.2 文件解压
 
-## 3. 用法
+- 独立读取 COD 压缩文件。
+- 根据文件头频率表重建哈夫曼树。
+- 无需依赖原始文本文件。
+- CRC32 完整性校验。
+- 字节频率一致性校验。
+- 支持异常文件检测及原有文件保护。
 
-```powershell
-# 压缩
-.\.venv\Scripts\python.exe main.py encode test.txt
+### 2.3 编码分析
 
-# 解压
-.\.venv\Scripts\python.exe main.py decode test.cod
+- 支持 TXT 和 COD 文件分析。
+- 字节频率统计。
+- 字节概率统计。
+- 哈夫曼编码及码长展示。
+- 信息熵计算。
+- 平均编码长度计算。
+- 编码效率计算。
+- 加权路径长度 WPL 计算。
+- 支持编码分析结果导出 CSV。
 
-# 指定输出名
-.\.venv\Scripts\python.exe main.py encode test.txt -o out.cod
+### 2.4 哈夫曼树可视化
 
-# 结构对比
-.\.venv\Scripts\python.exe main.py bench test.txt
-```
+- 自动生成哈夫曼树结构。
+- 区分内部节点与叶子节点。
+- 显示节点权值、符号及分支编码。
+- 支持节点选择与编码路径高亮。
+- 支持缩放、拖拽和适应窗口。
+- 支持全屏查看。
+- 支持 PNG 图片导出。
 
-encode 完成后在终端打印：
+### 2.5 性能对比实验
 
-```
-读取 28672 字节，统计 96 种字符
-建树耗时 0.83 ms（heapq）
-输出 16214 字节，压缩率 56.5%，平均码长 4.52 bit/字符
-```
+- 支持单文件性能实验。
+- 支持多规模控制变量实验。
+- 支持自定义重复实验次数。
+- 比较三种优先队列的建树耗时。
+- 支持平均、中位数、最小及最大耗时统计。
+- 支持趋势折线图及单规模柱状图。
+- 支持历史实验 CSV 导入导出。
+- 支持高清 PNG 图表导出。
+- 支持图表全屏查看。
 
----
+### 2.6 工程化功能
 
-## 4. `.cod` 文件格式 v1
+- 基于 QThread 的后台任务执行。
+- 任务进度反馈及界面状态管理。
+- 后台任务期间导航及关闭保护。
+- 临时文件机制及异常处理。
+- 跨页面文件路径与队列参数传递。
+- 公共业务服务复用。
+- 单元测试、GUI 测试及集成测试。
 
-全部整数用**大端序**（big-endian）。
+## 3. 技术栈
 
-| 偏移 | 长度 | 字段 | 说明 |
-| --- | --- | --- | --- |
-| 0 | 4 | magic | 固定 `48 55 46 31`，即 ASCII `HUF1` |
-| 4 | 1 | version | `0x01` |
-| 5 | 1 | reserved | 保留，填 `0x00` |
-| 6 | 2 | symbol_count | 不同字符的个数，1–256；空文件为 0 |
-| 8 | 4 | original_length | 原始文件字节数，uint32 |
-| 12 | 5×n | table | 每个字符：1 字节符号值 + 4 字节频率（uint32） |
-| … | 4 | crc32 | 原始文件内容的 CRC32，uint32 |
-| … | 1 | padding | 最后补了几个 0，取值 0–7 |
-| … | 剩余 | bitstream | 编码后的比特流，高位在前 |
-
-### 4.1 几条硬性约定
-
-**符号值**：按 UTF-8 编码后的字节处理，取值范围 0–255，因此 `symbol_count` 最大 256。
-不按字符（code point）处理，避免中文等多字节字符带来的歧义。
-
-**table 的顺序**：按符号值升序排列。读写两端都不依赖顺序，但固定下来方便人工核对。
-
-**为什么存频率而不是存码表**：译码端要用同一棵哈夫曼树，存频率就能确定性地重建。
-代价是必须固定合并规则，见下条。
-
-**合并规则（tie-break）**：建树时，权值相同时**符号值小的优先出堆**；
-内部节点之间按创建序号先出。两端必须一致，否则树会长得不一样，译出来的字节全错。
-
-**padding 的含义**：比特流末尾不足 8 位时补零凑满一字节，`padding` 记录补了几个 0。
-译码时先按 `original_length` 截断，再丢掉末尾的 padding 位数。
-
-**CRC32**：译码完成后算一遍原始内容的 CRC32，与文件头的比对，不一致就报错。
-这条是防手贱，也是报告里的可靠性论证。
-
-### 4.2 边界情况
-
-| 情况 | 处理 |
+| 技术 | 用途 |
 | --- | --- |
-| 空文件 | `symbol_count=0`，`original_length=0`，`padding=0`，无比特流 |
-| 只有一个不同字符 | 树退化为单个叶子，该字符编码为 `0`；译码时按 `original_length` 补足 |
-| 不是 .cod 或 magic 不对 | 报 `不是本程序的压缩文件`，退出码 2 |
-| 版本号不认识 | 报错，不尝试兼容 |
-| CRC 不匹配 | 报错，不输出解压结果 |
+| Python | 核心算法与业务逻辑 |
+| PySide6 | 图形用户界面 |
+| Qt Widgets | 界面布局与组件 |
+| Qt Charts | 性能实验图表 |
+| QGraphicsScene | 哈夫曼树可视化 |
+| QThread | 后台任务执行 |
+| QtTest | GUI 自动化测试 |
+| pytest | 自动化测试框架 |
+| CRC32 | 文件完整性校验 |
+| Git | 版本管理 |
 
-### 4.3 已知限制
+核心压缩算法及三种优先队列均由项目自主实现。
 
-- `original_length` 是 uint32，原文件上限 4 GB，够用；
-- 不做字典匹配（LZ77），所以压缩率低于 zip，纯英文约 55%–65%；
-- 空文件和单字符文件不产生实际压缩收益，属于正确性测试项。
+## 4. 数据结构与算法
 
----
+项目实现以下三种优先队列：
 
-## 5. 模块划分
+| 数据结构 | 插入 | 删除最小元素 | 哈夫曼树构建 |
+| --- | --- | --- | --- |
+| 二叉最小堆 | O(log n) | O(log n) | O(n log n) |
+| 无序顺序表 | O(1)* | O(n) | O(n²) |
+| 有序单链表 | O(n) | O(1) | O(n²) |
 
+其中 n 表示不同字节符号的数量。
+
+* 无序顺序表尾部追加操作按均摊时间复杂度计算。
+
+三种优先队列采用统一的节点比较规则，
+保证相同频率表能够生成一致的哈夫曼树。
+
+哈夫曼编码的基本处理流程：
+
+1. 读取原始文本字节。
+2. 统计每个字节的出现频率。
+3. 将符号节点插入优先队列。
+4. 每次取出两个权值最小的节点。
+5. 合并节点并重新插入优先队列。
+6. 重复操作直至完成哈夫曼树构建。
+7. 遍历哈夫曼树生成前缀编码。
+8. 将编码转换为二进制压缩数据。
+
+对于字节级文本压缩，不同符号数量最多为 256。
+
+## 5. 压缩文件格式
+
+项目使用自定义 HUF1 文件格式，
+压缩文件扩展名为 `.cod`。
+
+文件主要由以下部分组成：
+
+- 文件标识 HUF1。
+- 原始文件长度信息。
+- 字节频率表。
+- CRC32 校验值。
+- 填充位信息。
+- 哈夫曼编码二进制数据。
+
+格式开销为：
+
+    Metadata = 17 + 5 × n
+
+其中 n 为不同字节符号的数量。
+
+解压过程中根据文件内保存的频率表重新构建哈夫曼树，
+从而实现独立解压。
+
+对于空文件、单符号文件及较短文本，
+系统采用对应的边界条件处理策略。
+
+由于压缩文件需要保存元数据，
+较小文件的压缩结果可能大于原始文件。
+
+## 6. 系统架构
+
+项目采用分层及模块化设计。
+
+```mermaid
+flowchart TD
+    A[CLI 命令行] --> D[公共业务服务层]
+    B[PySide6 图形界面] --> D
+    C[独立性能实验脚本] --> D
+
+    D --> E[编解码服务]
+    D --> F[编码分析服务]
+    D --> G[性能实验服务]
+    D --> H[文件公共服务]
+
+    E --> I[核心算法层]
+    F --> I
+    G --> I
+
+    I --> J[哈夫曼编码]
+    I --> K[三种优先队列]
+    I --> L[位级读写]
+    I --> M[COD 文件格式]
 ```
+
+系统主要划分为：
+
+- 核心算法层：负责数据结构、哈夫曼编码及二进制处理。
+- 公共业务服务层：负责封装业务操作与实验逻辑。
+- 交互层：负责命令行及图形用户界面。
+- 测试层：负责核心算法、业务服务及 GUI 测试。
+
+## 7. 项目目录
+
+```text
 dsj-huffman/
-├── main.py          # 命令行入口：argparse、打印统计、串流程
-├── codfile.py       # .cod 的读写：文件头、码表、CRC、padding，只管格式不管算法
-├── huffman.py       # 核心：建树、生成码表、编码、译码
-├── bitio.py         # 位流读写：BitWriter / BitReader
-├── queues.py        # 三种优先队列实现，供 bench 对比
-├── tests/           # pytest 测试
+├── main.py
+├── gui.py
+├── bitio.py
+├── queues.py
+├── huffman.py
+├── codfile.py
+│
+├── services/
+│   ├── __init__.py
+│   ├── file_service.py
+│   ├── codec_service.py
+│   ├── analysis_service.py
+│   └── benchmark_service.py
+│
+├── ui/
+│   ├── __init__.py
+│   ├── styles.py
+│   ├── main_window.py
+│   ├── codec_page.py
+│   ├── worker.py
+│   ├── analysis_page.py
+│   ├── tree_page.py
+│   └── benchmark_page.py
+│
+├── experiments/
+│   └── benchmark.py
+│
+├── samples/
+│   ├── demo.txt
+│   └── english.txt
+│
+├── tests/
+│   ├── conftest.py
+│   ├── test_bitio.py
+│   ├── test_codfile.py
+│   ├── test_huffman.py
+│   ├── test_queues.py
+│   ├── test_roundtrip.py
+│   ├── test_services.py
+│   ├── test_codec_service.py
+│   ├── test_benchmark_service.py
+│   ├── test_gui_main.py
+│   ├── test_gui_codec.py
+│   ├── test_gui_analysis.py
+│   ├── test_gui_tree.py
+│   ├── test_gui_benchmark.py
+│   └── test_gui_integration.py
+│
+├── .gitignore
 └── README.md
 ```
 
-层次关系（自下而上）：
+## 8. 开发与测试环境
 
-```
-main.py
-  ├── codfile.py ── huffman.py ── bitio.py
-  │                     └─────── queues.py
-  └── huffman.py
-```
+项目当前主要开发及测试环境：
 
-**接口约定**
+- 操作系统：Windows
+- Python：3.15.3
+- PySide6：6.12.1
+- pytest：9.2.0
+- 开发工具：PyCharm
 
-```python
-# bitio.py
-class BitWriter:   write_bit(b:int) -> None; write_bits(value:int, n:int) -> None; finish() -> bytes
-class BitReader:   read_bit() -> int; read_bits(n:int) -> int; remaining() -> int
+其他 Python 及操作系统版本的兼容性尚未完整验证。
 
-# huffman.py
-Node                       # freq, symbol, left, right
-build_tree(freqs, queue_type="heapq") -> Node
-build_codes(root) -> dict[int, str]        # 符号 -> "0110"
-encode(data: bytes, codes) -> tuple[bytes, int]   # 比特流, padding
-decode(stream: bytes, root, length: int, padding: int) -> bytes
+## 9. 快速开始
 
-# queues.py
-class HeapQueue / SortedListQueue / LinkedQueue   # push(node), pop() -> node
+### 9.1 获取项目
 
-# codfile.py
-write_cod(path, freqs, crc, payload, padding) -> None
-read_cod(path) -> CodFile(freqs, crc, payload, padding, original_length)
+```bash
+git clone https://github.com/xhq8361/dsj-huffman.git
+cd dsj-huffman
 ```
 
----
+### 9.2 创建虚拟环境
 
-## 6. 测试计划
+```powershell
+python -m venv .venv
+```
 
-用 pytest，`tests/` 下按模块分层。
+### 9.3 安装依赖
 
-| 测试文件 | 覆盖内容 |
+```powershell
+.\.venv\Scripts\python.exe -m pip install PySide6 pytest
+```
+
+### 9.4 启动图形界面
+
+```powershell
+.\.venv\Scripts\python.exe gui.py
+```
+
+软件包含六个功能页面：
+
+1. 文件压缩
+2. 文件解压
+3. 编码分析
+4. 哈夫曼树
+5. 性能对比
+6. 关于软件
+
+## 10. 命令行使用说明
+
+### 查看帮助
+
+```bash
+python main.py --help
+```
+
+### 文件压缩
+
+```bash
+python main.py encode samples/english.txt -o english.cod --queue heap
+```
+
+可用队列参数：
+
+| 参数 | 数据结构 |
 | --- | --- |
-| `test_bitio.py` | 写 3 位、写非整字节长度、跨字节边界、读回一致、padding 正确 |
-| `test_huffman.py` | 两字符、单字符、频率相同时的 tie-break、码表前缀性质 |
-| `test_codfile.py` | 往返一致（写进去再读出来）、magic 错误、版本错误、CRC 错误 |
-| `test_roundtrip.py` | 真实文本文件 encode→decode 后逐字节相等；空文件；1 字节文件 |
+| heap | 二叉最小堆 |
+| list | 无序顺序表 |
+| linked | 有序单链表 |
 
-必测的边界：空文件、单字符文件、只有两种字符、含中文的文本、乱码式随机字节。
+### 文件解压
 
----
+```bash
+python main.py decode english.cod -o english_restored.txt
+```
 
-## 7. 进度
+### 单文件性能实验
 
-- [ ] 定格式（本文档第 4 节）
-- [ ] `bitio.py` + 位流测试
-- [ ] `huffman.py` 建树、码表、编码
-- [ ] `codfile.py` 读写
-- [ ] `main.py` 命令行跑通
-- [ ] 译码与 CRC 校验
-- [ ] `queues.py` 三种实现 + `bench`
-- [ ] 边界测试补齐
-- [ ] 报告（需求分析、概要设计、详细设计、调试分析、测试结果、使用说明）
+```bash
+python main.py bench samples/english.txt --repeat 100
+```
 
----
+上述命令应在已激活虚拟环境的终端中运行，
+也可以使用虚拟环境 Python 的完整路径执行。
 
-## 8. 参考
+## 11. 性能实验设计
 
-- 《数据结构课程设计》教案 4.5 哈夫曼编码译码器
-- Huffman, D. A. (1952). *A Method for the Construction of Minimum-Redundancy Codes*
-- RFC 1951（DEFLATE），用于说明只做熵编码这半段的差距
+为了比较三种优先队列的建树性能，
+项目采用多规模控制变量实验。
+
+| 实验变量 | 设置 |
+| --- | --- |
+| 符号规模 | 8、16、32、64、128、256 |
+| 总频率 | 32768 |
+| 随机种子 | 42 |
+| 数据结构 | 3 种 |
+| 正式实验重复次数 | 每种规模、每种队列 1000 次 |
+| 计时方法 | perf_counter_ns |
+| 统计指标 | 平均、中位数、最小、最大耗时 |
+
+正式计时次数：
+
+    6 × 3 × 1000 = 18000
+
+实验通过固定随机种子、统一频率表、
+建树一致性检查、预热及轮换执行顺序，
+减少实验过程中无关因素造成的影响。
+
+运行独立性能实验：
+
+```bash
+python -m experiments.benchmark
+```
+
+实验结果保存为 CSV 文件。
+
+不同硬件、操作系统及运行环境可能产生不同的测量结果，
+因此不将固定耗时作为自动化测试的通过标准。
+
+## 12. 自动化测试
+
+项目使用 pytest 和 PySide6.QtTest
+建立自动化测试体系。
+
+| 测试模块 | 测试数量 |
+| --- | ---: |
+| 位级读写 | 19 |
+| 优先队列 | 27 |
+| 哈夫曼编码 | 60 |
+| 压缩文件格式 | 22 |
+| 压缩解压往返 | 45 |
+| 公共文件与分析服务 | 24 |
+| 编解码服务 | 17 |
+| 性能实验服务 | 27 |
+| GUI 主窗口 | 10 |
+| GUI 编解码 | 14 |
+| GUI 编码分析 | 9 |
+| GUI 哈夫曼树 | 9 |
+| GUI 性能实验 | 23 |
+| GUI 页面联动与集成 | 12 |
+| **合计** | **318** |
+
+运行全部测试：
+
+```bash
+python -m pytest tests/ -q
+```
+
+主分支最近一次已验证的测试结果：
+
+```text
+318 passed in 15.59s
+```
+
+测试范围包括：
+
+- 核心数据结构及编码算法。
+- 空文件与单符号等边界条件。
+- 中文及英文文本无损恢复。
+- 文件格式及完整性校验。
+- 文件覆盖保护和异常处理。
+- 公共业务服务。
+- GUI 页面操作与后台任务。
+- 图表数据及图片导出。
+- 跨页面参数传递。
+- 完整压缩、分析、建树、解压及实验流程。
+
+测试全部通过不代表代码覆盖率为 100%。
+
+## 13. 项目特点
+
+- 自主实现哈夫曼编码及三种优先队列。
+- 结合理论复杂度与实际性能实验。
+- 支持确定性哈夫曼树构建。
+- 实现自定义压缩文件格式。
+- 实现完整的无损压缩与解压流程。
+- 提供交互式算法可视化。
+- 支持统一业务服务和模块化架构。
+- 具备文件安全保护与异常处理机制。
+- 建立 318 项自动化测试。
+- 使用 Git 进行分支开发及版本管理。
+
+## 14. 项目用途
+
+本项目用于数据结构课程设计、
+哈夫曼编码算法学习及优先队列性能分析。
+
+当前主要面向 UTF-8 文本文件压缩场景，
+不以替代 ZIP、7-Zip 等通用压缩工具为目标。

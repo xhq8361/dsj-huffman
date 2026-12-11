@@ -1,46 +1,28 @@
-# ===== Python 字节码与缓存 =====
+# Python 缓存
 __pycache__/
 *.py[cod]
-*$py.class
+
+# 虚拟环境
+.venv/
+venv/
+
+# 测试缓存
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
 .coverage
 htmlcov/
 
-# ===== 虚拟环境 =====
-.venv/
-venv/
-env/
+# IDE 配置
+.idea/
+.vscode/
 
-# ===== 打包产物 =====
+# 打包产物
 build/
 dist/
 *.spec
-!huffman.spec
 
-# ===== IDE =====
-.idea/
-*.iml
-.vscode/
-
-# ===== 操作系统 =====
-Thumbs.db
-desktop.ini
+# 系统文件
 .DS_Store
+Thumbs.db
 
-# ===== 运行产物 =====
-*.cod
-*.out.txt
-*_restored.txt
-restored.txt
-
-# 例外：只保留最小样本，大文件不进仓库
-!samples/example.cod
-samples/english.cod
-samples/english.png
-
-# ===== 临时与实验输出 =====
-tmp/
-*.tmp
-*.log
+# 临时任务目录
+.huffman-*/
