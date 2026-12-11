@@ -273,6 +273,59 @@ def benchmark_multi(
     )
 
 
+def benchmark_tree_comparison(
+    repeat: int = 100,
+    progress: ProgressCallback | None = None,
+    message: MessageCallback | None = None,
+    *,
+    source: Path | None = None,
+) -> list[BenchmarkResult]:
+    """固定最小堆，使用相同频率表交替计时两种树存储方式。"""
+    if repeat <= 0:
+        raise ValueError("实验重复次数必须为正整数")
+    if source is None:
+        datasets = generate_datasets()
+    else:
+        data = read_text(Path(source))
+        if not data:
+            raise ValueError("空文件没有实际建树过程，请选择非空文本文件")
+        datasets = [dict(Counter(data))]
+
+    results = []
+    total = len(datasets) * len(TREE_TYPES) * repeat
+    completed = 0
+    last_progress = -1
+    for freqs in datasets:
+        if message is not None:
+            message(f"正在比较 {len(freqs)} 种符号的树存储方式……")
+        reference = selected_codes(build_selected_tree(freqs, "heap", "pointer"))
+        for tree_type in TREE_TYPES:
+            if selected_codes(build_selected_tree(freqs, "heap", tree_type)) != reference:
+                raise RuntimeError(f"{tree_type} 哈夫曼编码不一致")
+        samples = {tree_type: [] for tree_type in TREE_TYPES}
+        for index in range(repeat):
+            offset = index % len(TREE_TYPES)
+            for tree_type in TREE_TYPES[offset:] + TREE_TYPES[:offset]:
+                start = perf_counter_ns()
+                root = build_selected_tree(freqs, "heap", tree_type)
+                elapsed = perf_counter_ns() - start
+                samples[tree_type].append(elapsed / 1_000_000)
+                # 将树的释放移出计时区间。
+                del root
+                completed += 1
+            percent = completed * 100 // total
+            if progress is not None and percent != last_progress:
+                progress(percent)
+            last_progress = percent
+        for tree_type in TREE_TYPES:
+            times = samples[tree_type]
+            results.append(BenchmarkResult(
+                len(freqs), "heap", repeat, mean(times), median(times),
+                min(times), max(times), tree_type,
+            ))
+    return results
+
+
 # ==================== 数据合法性检查 ====================
 
 

@@ -1,7 +1,9 @@
 """Huffman Studio 性能对比实验页面。"""
 from services.benchmark_service import (
     QUEUE_TYPES,
-    QUEUE_NAMES,
+    ALL_QUEUE_TYPES,
+    ALL_QUEUE_NAMES as QUEUE_NAMES,
+    benchmark_tree_comparison,
     BenchmarkResult,
     benchmark_file,
     benchmark_multi,
@@ -68,7 +70,14 @@ QUEUE_COLORS = {
     "heap": "#6395dc",
     "list": "#e9b65a",
     "linked": "#65b99b",
+    "circular": "#b497e7",
+    "doubly": "#e77e8b",
+    "circular_doubly": "#57c5d3",
+    "static": "#c8d477",
 }
+
+TREE_NAMES = {"pointer": "链式树", "array": "静态数组树"}
+TREE_COLORS = {"pointer": "#6395dc", "array": "#e9b65a"}
 
 CHART_BACKGROUND = "#25262b"
 PLOT_BACKGROUND = "#1e1f22"
@@ -88,20 +97,40 @@ class BenchmarkWorker(QThread):
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, mode: str, repeat: int, source: Path | None = None) -> None:
+    def __init__(self, mode: str, repeat: int, source: Path | None = None,
+                 *, plan: str = "legacy", tree_type: str = "pointer") -> None:
         super().__init__()
         self.mode = mode
         self.repeat = repeat
         self.source = source
+        self.plan = plan
+        self.tree_type = tree_type
 
     def run(self) -> None:
         """执行实验并通过 Qt 信号返回结果。"""
         try:
+            if self.mode not in ("multi", "file"):
+                raise ValueError("未知的实验模式")
+            if self.mode == "file" and self.source is None:
+                raise ValueError("未指定实验文件")
+            if self.plan not in ("legacy", "all", "trees"):
+                raise ValueError("未知的实验方案")
+            if self.plan == "trees":
+                results = benchmark_tree_comparison(
+                    repeat=self.repeat, progress=self.progress.emit,
+                    message=self.message.emit,
+                    source=self.source if self.mode == "file" else None,
+                )
+                self.succeeded.emit(results)
+                return
+            queue_types = ALL_QUEUE_TYPES if self.plan == "all" else QUEUE_TYPES
             if self.mode == "multi":
                 results = benchmark_multi(
                     repeat=self.repeat,
                     progress=self.progress.emit,
                     message=self.message.emit,
+                    queue_types=queue_types,
+                    tree_type=self.tree_type,
                 )
             elif self.mode == "file":
                 if self.source is None:
@@ -111,6 +140,8 @@ class BenchmarkWorker(QThread):
                     repeat=self.repeat,
                     progress=self.progress.emit,
                     message=self.message.emit,
+                    queue_types=queue_types,
+                    tree_type=self.tree_type,
                 )
             else:
                 raise ValueError("未知的实验模式")
@@ -233,6 +264,8 @@ class BenchmarkPage(QWidget):
         ] = []
 
         self.mode_combo = QComboBox()
+        self.plan_combo = QComboBox()
+        self.tree_combo = QComboBox()
 
         self.repeat_spin = QSpinBox()
 
@@ -328,7 +361,7 @@ class BenchmarkPage(QWidget):
         layout.addWidget(title)
 
         description = QLabel(
-            "比较三种优先队列的哈夫曼树构建性能"
+            "比较不同优先队列及树存储方式的哈夫曼树构建性能"
         )
 
         description.setObjectName(
@@ -433,6 +466,18 @@ class BenchmarkPage(QWidget):
         )
 
         layout.addLayout(settings)
+
+        self.plan_combo.addItem("原有三种优先队列", "legacy")
+        self.plan_combo.addItem("七种优先队列对比", "all")
+        self.plan_combo.addItem("两种树存储对比（固定最小堆）", "trees")
+        self.tree_combo.addItem("链式存储", "pointer")
+        self.tree_combo.addItem("静态数组存储", "array")
+        plan_row = QHBoxLayout()
+        plan_row.addWidget(QLabel("实验方案"))
+        plan_row.addWidget(self.plan_combo, 3)
+        plan_row.addWidget(QLabel("树存储方式"))
+        plan_row.addWidget(self.tree_combo, 2)
+        layout.addLayout(plan_row)
 
     def _build_file_row(
         self,
@@ -810,6 +855,8 @@ class BenchmarkPage(QWidget):
             self._update_mode
         )
 
+        self.plan_combo.currentIndexChanged.connect(self._update_plan)
+
         self.browse_button.clicked.connect(
             self._select_file
         )
@@ -892,6 +939,12 @@ class BenchmarkPage(QWidget):
         )
 
     @Slot()
+    def _update_plan(self) -> None:
+        self.tree_combo.setEnabled(
+            not self.is_busy() and self.plan_combo.currentData() != "trees"
+        )
+
+    @Slot()
     def _select_file(self) -> None:
         """选择单文件性能实验文本。"""
 
@@ -966,6 +1019,8 @@ class BenchmarkPage(QWidget):
             mode,
             repeat,
             source,
+            plan=str(self.plan_combo.currentData()),
+            tree_type=str(self.tree_combo.currentData()),
         )
 
         self.worker.progress.connect(
@@ -1006,6 +1061,8 @@ class BenchmarkPage(QWidget):
 
         for widget in (
             self.mode_combo,
+            self.plan_combo,
+            self.tree_combo,
             self.repeat_spin,
             self.file_edit,
             self.browse_button,
@@ -1018,6 +1075,8 @@ class BenchmarkPage(QWidget):
             widget.setEnabled(
                 not busy
             )
+
+        self.tree_combo.setEnabled(not busy and self.plan_combo.currentData() != "trees")
 
         has_results = (
             not busy
@@ -1252,9 +1311,29 @@ class BenchmarkPage(QWidget):
             f"{source} | "
             f"最大规模：{max(sizes)} 种符号 | "
             f"平均耗时最短："
-            f"{QUEUE_NAMES[fastest.queue_type]} "
+            f"{self._series_name((fastest.queue_type, fastest.tree_type))} "
             f"({fastest.mean_ms:.6f} ms)"
         )
+
+    def _tree_caption(self) -> str:
+        trees = {row.tree_type for row in self.results}
+        return " | " + " / ".join(TREE_NAMES[t] for t in TREE_NAMES if t in trees)
+
+    def _series_keys(self) -> list[tuple[str, str]]:
+        present = {(row.queue_type, row.tree_type) for row in self.results}
+        return [(q, t) for q in ALL_QUEUE_TYPES for t in TREE_NAMES if (q, t) in present]
+
+    def _series_name(self, key: tuple[str, str]) -> str:
+        queue_type, tree_type = key
+        if tree_type == "pointer" and all(row.tree_type == "pointer" for row in self.results):
+            return QUEUE_NAMES[queue_type]
+        return f"{QUEUE_NAMES[queue_type]} / {TREE_NAMES[tree_type]}"
+
+    def _series_color(self, key: tuple[str, str]) -> str:
+        queue_type, tree_type = key
+        if len({row.tree_type for row in self.results}) > 1 and len({row.queue_type for row in self.results}) == 1:
+            return TREE_COLORS[tree_type]
+        return QUEUE_COLORS[queue_type]
 
     def _fill_table(self) -> None:
         """填充支持数值排序的实验表格。"""
@@ -1273,7 +1352,7 @@ class BenchmarkPage(QWidget):
 
             values = (
                 result.symbol_count,
-                QUEUE_NAMES[result.queue_type],
+                self._series_name((result.queue_type, result.tree_type)),
                 result.repeat,
                 result.mean_ms,
                 result.median_ms,
@@ -1575,6 +1654,7 @@ class BenchmarkPage(QWidget):
         chart.setTitle(
             "建树性能趋势 — "
             + self.metric_combo.currentText()
+            + self._tree_caption()
         )
 
         sizes = sorted({
@@ -1586,12 +1666,12 @@ class BenchmarkPage(QWidget):
             QLineSeries
         ] = []
 
-        for name in QUEUE_TYPES:
+        for key in self._series_keys():
 
             series = QLineSeries()
 
             series.setName(
-                QUEUE_NAMES[name]
+                self._series_name(key)
             )
 
             series.setPointsVisible(
@@ -1602,7 +1682,7 @@ class BenchmarkPage(QWidget):
                 (
                     row
                     for row in self.results
-                    if row.queue_type == name
+                    if (row.queue_type, row.tree_type) == key
                 ),
                 key=lambda row: row.symbol_count,
             )
@@ -1620,7 +1700,7 @@ class BenchmarkPage(QWidget):
             # 避免主题覆盖自定义样式。
             series.setPen(
                 QPen(
-                    QColor(QUEUE_COLORS[name]),
+                    QColor(self._series_color(key)),
                     2.5,
                 )
             )
@@ -1685,7 +1765,7 @@ class BenchmarkPage(QWidget):
         chart: QChart,
         metric: str,
     ) -> None:
-        """绘制指定符号规模的三种队列耗时。"""
+        """绘制指定符号规模的各实现耗时。"""
 
         size = self.size_combo.currentData()
 
@@ -1700,6 +1780,7 @@ class BenchmarkPage(QWidget):
         chart.setTitle(
             f"{size} 种符号 — "
             + self.metric_combo.currentText()
+            + self._tree_caption()
         )
 
         series = QBarSeries()
@@ -1709,17 +1790,17 @@ class BenchmarkPage(QWidget):
         values: list[float] = []
 
         bar_sets: list[
-            tuple[str, QBarSet]
+            tuple[tuple[str, str], QBarSet]
         ] = []
 
-        for name in QUEUE_TYPES:
+        for key in self._series_keys():
 
             row = next(
                 (
                     item
                     for item in self.results
                     if item.symbol_count == size
-                    and item.queue_type == name
+                    and (item.queue_type, item.tree_type) == key
                 ),
                 None,
             )
@@ -1735,7 +1816,7 @@ class BenchmarkPage(QWidget):
             values.append(value)
 
             bar = QBarSet(
-                QUEUE_NAMES[name]
+                self._series_name(key)
             )
 
             bar.append(value)
@@ -1743,7 +1824,7 @@ class BenchmarkPage(QWidget):
             series.append(bar)
 
             bar_sets.append(
-                (name, bar)
+                (key, bar)
             )
 
         if not values:
@@ -1751,10 +1832,10 @@ class BenchmarkPage(QWidget):
 
         chart.addSeries(series)
 
-        for name, bar in bar_sets:
+        for key, bar in bar_sets:
 
             bar.setColor(
-                QColor(QUEUE_COLORS[name])
+                QColor(self._series_color(key))
             )
 
             bar.setLabelColor(
