@@ -31,7 +31,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle(
-            "Huffman Studio v1.0 | "
+            "Huffman Studio v1.1.0 | "
             "哈夫曼编码与译码系统"
         )
 
@@ -224,15 +224,18 @@ class MainWindow(QMainWindow):
             page.navigate_requested.connect(
                 self._navigate_with_file
             )
+            page.navigate_with_tree_requested.connect(self._navigate_with_file)
 
     # ==================== 页面联动 ====================
 
     @Slot(str, str, str)
+    @Slot(str, str, str, str)
     def _navigate_with_file(
         self,
         destination: str,
         filename: str,
         queue_type: str,
+        tree_type: str = "pointer",
     ) -> None:
         """向目标页面传递文件及优先队列参数。"""
 
@@ -283,6 +286,7 @@ class MainWindow(QMainWindow):
             target.set_input_file(
                 filename,
                 queue_type,
+                tree_type,
             )
 
             index = self.pages.indexOf(
@@ -406,18 +410,21 @@ class MainWindow(QMainWindow):
         layout.addWidget(name)
 
         info = QLabel(
-            "Version 1.0\n\n"
+            "Version 1.1.0\n\n"
             "哈夫曼编码与译码系统\n"
             "数据结构课程设计 · 选题 4.5\n\n"
             "开发语言：Python\n"
             "图形界面：PySide6\n"
             "文件格式：HUF1 (.cod)\n\n"
-            "无序顺序表 · 有序单链表 · 二叉最小堆\n"
+            "七种优先队列 · 两种哈夫曼树存储方式\n"
+            "十四种数据结构组合方案\n"
             "自主实现哈夫曼编码与译码算法\n"
             "CRC32 文件完整性校验\n"
             "字节频率与编码效率分析\n"
-            "哈夫曼树动态可视化\n"
-            "多规模数据结构性能对比实验\n"
+            "多哈夫曼树可视化与静态数组节点表\n"
+            "多规模控制变量性能对比实验\n"
+            "54000 次正式性能实验\n"
+            "1478 项自动化测试\n"
             "安全文件覆盖与功能页面联动"
         )
 

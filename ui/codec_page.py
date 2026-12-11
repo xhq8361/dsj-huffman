@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMessageBox,
 )
+from ui.queue_options import populate_queue_combo
+from ui.tree_options import populate_tree_combo
 from services.file_service import (
     path_exists,
     unique_path,
@@ -102,6 +104,7 @@ class CodecPage(QWidget):
 
     # 参数：目标页面、文件路径、优先队列类型
     navigate_requested = Signal(str, str, str)
+    navigate_with_tree_requested = Signal(str, str, str, str)
 
     def __init__(
         self,
@@ -128,6 +131,7 @@ class CodecPage(QWidget):
         )
 
         self.queue_combo = QComboBox()
+        self.tree_combo = QComboBox()
 
         self.run_button = QPushButton(
             f"开始{self.action}"
@@ -159,6 +163,7 @@ class CodecPage(QWidget):
         # 保存最近一次成功发布的输出文件。
         self._last_output: Path | None = None
         self._last_queue = "heap"
+        self._last_tree = "pointer"
 
         self.quick_codec_button = QPushButton(
             "转到文件解压"
@@ -188,6 +193,7 @@ class CodecPage(QWidget):
         self.queue_combo.currentIndexChanged.connect(
             self._clear_quick_actions
         )
+        self.tree_combo.currentIndexChanged.connect(self._clear_quick_actions)
 
     # ==================== 页面布局 ====================
 
@@ -268,31 +274,13 @@ class CodecPage(QWidget):
 
         layout.addLayout(output_row)
 
-        # 优先队列选择。
-        if self.is_encode:
-
-            layout.addWidget(
-                QLabel("优先队列实现")
-            )
-
-            self.queue_combo.addItem(
-                "二叉最小堆（推荐）— O(n log n)",
-                "heap",
-            )
-
-            self.queue_combo.addItem(
-                "无序顺序表 — O(n²)",
-                "list",
-            )
-
-            self.queue_combo.addItem(
-                "有序单链表 — O(n²)",
-                "linked",
-            )
-
-            layout.addWidget(
-                self.queue_combo
-            )
+        # 压缩和解压均可选择建树使用的优先队列。
+        layout.addWidget(QLabel("优先队列实现"))
+        populate_queue_combo(self.queue_combo, show_complexity=True)
+        layout.addWidget(self.queue_combo)
+        layout.addWidget(QLabel("树存储方式"))
+        populate_tree_combo(self.tree_combo)
+        layout.addWidget(self.tree_combo)
 
         self.run_button.setObjectName(
             "primaryButton"
@@ -713,14 +701,11 @@ class CodecPage(QWidget):
 
         self._error = None
 
-        queue_type = (
-            str(self.queue_combo.currentData())
-            if self.is_encode
-            else "heap"
-        )
+        queue_type = str(self.queue_combo.currentData())
         self._clear_quick_actions()
 
         self._last_queue = queue_type
+        self._last_tree = str(self.tree_combo.currentData())
         for label in self.stat_labels.values():
 
             label.setText("—")
@@ -758,6 +743,7 @@ class CodecPage(QWidget):
                 target=temporary_target,
                 is_encode=self.is_encode,
                 queue_type=queue_type,
+                tree_type=self._last_tree,
             )
 
             self.worker.log.connect(
@@ -809,6 +795,7 @@ class CodecPage(QWidget):
         self.queue_combo.setEnabled(
             not busy
         )
+        self.tree_combo.setEnabled(not busy)
 
         self.run_button.setText(
             f"正在{self.action}……"
@@ -1238,11 +1225,10 @@ class CodecPage(QWidget):
 
             return
 
-        self.navigate_requested.emit(
-            destination,
-            str(self._last_output),
-            self._last_queue,
-        )
+        if self._last_tree == "pointer":
+            self.navigate_requested.emit(destination, str(self._last_output), self._last_queue)
+        else:
+            self.navigate_with_tree_requested.emit(destination, str(self._last_output), self._last_queue, self._last_tree)
 
     @Slot()
     def _clear_quick_actions(self) -> None:
@@ -1266,6 +1252,7 @@ class CodecPage(QWidget):
         self,
         filename: str,
         queue_type: str = "heap",
+        tree_type: str = "pointer",
     ) -> None:
         """接收其他功能页面传入的文件路径。"""
 
@@ -1307,21 +1294,19 @@ class CodecPage(QWidget):
                 ".cod"
             )
 
-            index = self.queue_combo.findData(
-                queue_type
-            )
-
-            if index >= 0:
-
-                self.queue_combo.setCurrentIndex(
-                    index
-                )
-
         else:
 
             target = source.with_name(
                 f"{source.stem}_restored.txt"
             )
+
+        tree_index = self.tree_combo.findData(tree_type)
+        if tree_index >= 0:
+            self.tree_combo.setCurrentIndex(tree_index)
+
+        index = self.queue_combo.findData(queue_type)
+        if index >= 0:
+            self.queue_combo.setCurrentIndex(index)
 
         self.output_edit.setText(
             str(target)

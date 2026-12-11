@@ -46,9 +46,14 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
+from ui.queue_options import populate_queue_combo
+from ui.tree_options import populate_tree_combo
 from services.file_service import read_frequencies
 from services.analysis_service import display_symbol
 from huffman import Node, build_tree
+from array_tree import ArrayTree, build_array_tree
+from ui.tree_options import ArrayNodeView
+from ui.array_table import ArrayTableDialog
 
 # ==================== 绘图配置 ====================
 
@@ -84,12 +89,14 @@ class TreeWorker(QThread):
         self,
         source: Path,
         queue_type: str,
+        tree_type: str = "pointer",
     ) -> None:
 
         super().__init__()
 
         self.source = source
         self.queue_type = queue_type
+        self.tree_type = tree_type
 
     def run(self) -> None:
         """调用公共业务服务并构建哈夫曼树。"""
@@ -102,10 +109,8 @@ class TreeWorker(QThread):
 
             start = perf_counter_ns()
 
-            root = build_tree(
-                freqs,
-                self.queue_type,
-            )
+            builder = build_array_tree if self.tree_type == "array" else build_tree
+            root = builder(freqs, self.queue_type)
 
             elapsed_ms = (
                 perf_counter_ns() - start
@@ -438,6 +443,7 @@ class TreePage(QWidget):
 
     busy_changed = Signal(bool)
     navigate_requested = Signal(str, str, str)
+    navigate_with_tree_requested = Signal(str, str, str, str)
 
     def __init__(self) -> None:
         self.open_analysis_button = QPushButton(
@@ -448,7 +454,8 @@ class TreePage(QWidget):
 
         self.worker: TreeWorker | None = None
 
-        self.root: Node | None = None
+        self.root: Node | ArrayNodeView | None = None
+        self.array_tree: ArrayTree | None = None
 
         self.fullscreen_dialog: (
             FullscreenTreeDialog | None
@@ -461,6 +468,7 @@ class TreePage(QWidget):
         )
 
         self.queue_combo = QComboBox()
+        self.tree_combo = QComboBox()
 
         self.run_button = QPushButton(
             "构建哈夫曼树"
@@ -473,6 +481,10 @@ class TreePage(QWidget):
         self.fullscreen_button = QPushButton(
             "全屏查看"
         )
+
+        self.array_table_button = QPushButton("查看静态数组节点表")
+        self.array_table_button.setEnabled(False)
+        self.array_table_button.clicked.connect(self._open_array_table)
 
         self.progress_bar = QProgressBar()
 
@@ -496,7 +508,7 @@ class TreePage(QWidget):
             str, QGraphicsLineItem
         ] = {}
 
-        self.node_data: dict[str, Node] = {}
+        self.node_data: dict[str, Node | ArrayNodeView] = {}
 
         self.detail_label = QLabel(
             "点击树中的节点，查看权值及编码路径。"
@@ -568,20 +580,12 @@ class TreePage(QWidget):
         layout.addLayout(file_row)
 
         # 队列选择及操作按钮。
-        self.queue_combo.addItem(
-            "二叉最小堆（推荐）",
-            "heap",
-        )
-
-        self.queue_combo.addItem(
-            "无序顺序表",
-            "list",
-        )
-
-        self.queue_combo.addItem(
-            "有序单链表",
-            "linked",
-        )
+        populate_queue_combo(self.queue_combo)
+        populate_tree_combo(self.tree_combo)
+        tree_controls = QHBoxLayout()
+        tree_controls.addWidget(QLabel("树存储方式"))
+        tree_controls.addWidget(self.tree_combo, 1)
+        layout.addLayout(tree_controls)
 
         self.run_button.setObjectName(
             "primaryButton"
@@ -716,6 +720,11 @@ class TreePage(QWidget):
 
         layout.addLayout(toolbar)
 
+        array_row = QHBoxLayout()
+        array_row.addWidget(self.array_table_button)
+        array_row.addStretch()
+        layout.addLayout(array_row)
+
         # 剩余空间优先分配给绘图区。
         layout.addWidget(
             self.view,
@@ -759,6 +768,7 @@ class TreePage(QWidget):
         self.queue_combo.currentIndexChanged.connect(
             self._invalidate_tree
         )
+        self.tree_combo.currentIndexChanged.connect(self._invalidate_tree)
 
     def _create_stat_card(
         self,
@@ -836,6 +846,8 @@ class TreePage(QWidget):
         """清除已经失效的树及统计信息。"""
 
         self.root = None
+        self.array_tree = None
+        self.array_table_button.setEnabled(False)
 
         self.node_items.clear()
         self.edge_items.clear()
@@ -926,6 +938,7 @@ class TreePage(QWidget):
         self.worker = TreeWorker(
             source,
             queue_type,
+            str(self.tree_combo.currentData()),
         )
 
         self.worker.succeeded.connect(
@@ -966,6 +979,8 @@ class TreePage(QWidget):
         self.queue_combo.setEnabled(
             not busy
         )
+        self.tree_combo.setEnabled(not busy)
+        self.array_table_button.setEnabled(not busy and self.array_tree is not None)
 
         self.run_button.setEnabled(
             not busy
@@ -997,7 +1012,7 @@ class TreePage(QWidget):
 
     def _tree_stats(
         self,
-        node: Node | None,
+        node: Node | ArrayNodeView | None,
         depth: int = 0,
     ) -> tuple[int, int, int, int]:
         """返回叶子数、节点数、最大深度与 WPL。"""
@@ -1035,11 +1050,14 @@ class TreePage(QWidget):
     @Slot(object, float)
     def _show_tree(
         self,
-        root: Node | None,
+        root: Node | ArrayTree | None,
         elapsed_ms: float,
     ) -> None:
         """显示哈夫曼树和统计结果。"""
 
+        self.array_tree = root if isinstance(root, ArrayTree) else None
+        if isinstance(root, ArrayTree):
+            root = ArrayNodeView(root, root.root) if root.root >= 0 else None
         self.root = root
 
         leaves, nodes, height, wpl = (
@@ -1085,6 +1103,7 @@ class TreePage(QWidget):
 
             message = (
                 f"建树完成 | "
+                f"{'静态数组' if self.array_tree is not None else '链式存储'} | "
                 f"根节点权值：{root.freq:,} | "
                 f"建树耗时：{elapsed_ms:.3f} ms"
             )
@@ -1115,9 +1134,20 @@ class TreePage(QWidget):
 
         self.progress_bar.setValue(100)
 
+    @Slot()
+    def _open_array_table(self) -> None:
+        """展示当前建树结果，不重新建树或转换存储结构。"""
+        if self.is_busy() or self.array_tree is None:
+            return
+        dialog = ArrayTableDialog(self.array_tree, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     # ==================== 树结构绘制 ====================
 
-    def _draw_tree(self, root: Node) -> None:
+    def _draw_tree(self, root: Node | ArrayNodeView) -> None:
         """递归计算坐标并绘制哈夫曼树。"""
 
         self.node_items.clear()
@@ -1133,7 +1163,7 @@ class TreePage(QWidget):
         leaf_index = 0
 
         def place(
-            node: Node,
+            node: Node | ArrayNodeView,
             depth: int,
             path: str,
         ) -> float:
@@ -1287,7 +1317,7 @@ class TreePage(QWidget):
 
     def _draw_leaf(
         self,
-        node: Node,
+        node: Node | ArrayNodeView,
         path: str,
         x: float,
         y: float,
@@ -1358,7 +1388,7 @@ class TreePage(QWidget):
 
     def _draw_internal(
         self,
-        node: Node,
+        node: Node | ArrayNodeView,
         path: str,
         x: float,
         y: float,
@@ -1407,7 +1437,7 @@ class TreePage(QWidget):
     def _register_node(
         self,
         shape,
-        node: Node,
+        node: Node | ArrayNodeView,
         path: str,
     ) -> None:
         """统一注册可选中的节点图元。"""
@@ -1870,6 +1900,7 @@ class TreePage(QWidget):
         self,
         filename: str,
         queue_type: str = "heap",
+        tree_type: str = "pointer",
     ) -> None:
         """接收其他页面传入的哈夫曼树分析文件。"""
 
@@ -1899,6 +1930,10 @@ class TreePage(QWidget):
         self.input_edit.setText(
             str(source)
         )
+
+        tree_index = self.tree_combo.findData(tree_type)
+        if tree_index >= 0:
+            self.tree_combo.setCurrentIndex(tree_index)
 
         index = self.queue_combo.findData(
             queue_type
@@ -1940,9 +1975,10 @@ class TreePage(QWidget):
 
             return
 
-        self.navigate_requested.emit(
-            "analysis",
-            str(source.absolute()),
-            str(self.queue_combo.currentData()),
-        )
+        queue_type = str(self.queue_combo.currentData())
+        tree_type = str(self.tree_combo.currentData())
+        if tree_type == "pointer":
+            self.navigate_requested.emit("analysis", str(source.absolute()), queue_type)
+        else:
+            self.navigate_with_tree_requested.emit("analysis", str(source.absolute()), queue_type, tree_type)
 

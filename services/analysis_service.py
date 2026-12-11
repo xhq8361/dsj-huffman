@@ -6,7 +6,7 @@ from math import log2
 from pathlib import Path
 from time import perf_counter_ns
 
-from huffman import build_tree, build_codes
+from services.tree_service import build_selected_tree, selected_codes
 from services.file_service import read_frequencies
 
 
@@ -35,6 +35,8 @@ class AnalysisResult:
     encoded_bits: int
     tree_ms: float
     rows: tuple[SymbolInfo, ...]
+    queue_type: str = "heap"
+    tree_type: str = "pointer"
 
 
 def display_symbol(symbol: int) -> str:
@@ -60,6 +62,8 @@ def display_symbol(symbol: int) -> str:
 def analyze_file(
     source: Path,
     queue_type: str = "heap",
+    *,
+    tree_type: str = "pointer",
 ) -> AnalysisResult:
     """读取频率表并计算哈夫曼编码统计指标。"""
 
@@ -71,16 +75,13 @@ def analyze_file(
 
     start = perf_counter_ns()
 
-    root = build_tree(
-        freqs,
-        queue_type,
-    )
+    root = build_selected_tree(freqs, queue_type, tree_type)
 
     tree_ms = (
         perf_counter_ns() - start
     ) / 1_000_000
 
-    codes = build_codes(root)
+    codes = selected_codes(root)
 
     rows: list[SymbolInfo] = []
 
@@ -149,4 +150,6 @@ def analyze_file(
         encoded_bits=encoded_bits,
         tree_ms=tree_ms,
         rows=tuple(rows),
+        queue_type=queue_type,
+        tree_type=tree_type,
     )

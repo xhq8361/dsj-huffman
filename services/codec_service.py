@@ -11,12 +11,8 @@ from services.file_service import (
     check_output,
 )
 
-from huffman import (
-    build_tree,
-    build_codes,
-    encode,
-    decode,
-)
+from huffman import encode
+from services.tree_service import build_selected_tree, selected_codes, decode_selected
 
 from codfile import (
     CodFormatError,
@@ -52,6 +48,8 @@ def compress_file(
     target: Path,
     queue_type: str = "heap",
     log: LogCallback | None = None,
+    *,
+    tree_type: str = "pointer",
 ) -> CodecResult:
     """压缩 UTF-8 文本并返回实际统计结果。"""
 
@@ -98,15 +96,12 @@ def compress_file(
     # 构建哈夫曼树。
     _emit_log(
         log,
-        f"[INFO] 正在构建哈夫曼树：{queue_type}",
+        f"[INFO] 正在构建哈夫曼树：{queue_type} / {tree_type}",
     )
 
     tree_start = perf_counter_ns()
 
-    root = build_tree(
-        freqs,
-        queue_type,
-    )
+    root = build_selected_tree(freqs, queue_type, tree_type)
 
     tree_ms = (
         perf_counter_ns() - tree_start
@@ -123,7 +118,7 @@ def compress_file(
         "[INFO] 正在生成哈夫曼编码表……",
     )
 
-    codes = build_codes(root)
+    codes = selected_codes(root)
 
     # 编码并打包位流。
     _emit_log(
@@ -247,6 +242,7 @@ def compress_file(
         "padding": padding,
         "crc": crc_text,
         "queue_type": queue_type,
+        "tree_type": tree_type,
         "output": str(target),
     }
 
@@ -258,6 +254,9 @@ def decompress_file(
     source: Path,
     target: Path,
     log: LogCallback | None = None,
+    *,
+    queue_type: str = "heap",
+    tree_type: str = "pointer",
 ) -> CodecResult:
     """解压 COD 文件并完成全部完整性校验。"""
 
@@ -306,7 +305,7 @@ def decompress_file(
         "[INFO] 正在重建哈夫曼树……",
     )
 
-    root = build_tree(cod.freqs)
+    root = build_selected_tree(cod.freqs, queue_type, tree_type)
 
     # 解码二进制位流。
     _emit_log(
@@ -314,7 +313,7 @@ def decompress_file(
         "[INFO] 正在译码二进制位流……",
     )
 
-    data = decode(
+    data = decode_selected(
         cod.payload,
         root,
         cod.original_length,
@@ -372,6 +371,8 @@ def decompress_file(
         "elapsed_ms": elapsed_ms,
         "symbol_count": len(cod.freqs),
         "integrity": "通过",
+        "queue_type": queue_type,
+        "tree_type": tree_type,
         "crc": f"{cod.crc:08X}",
         "output": str(target),
     }
