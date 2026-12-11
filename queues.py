@@ -277,3 +277,74 @@ class CircularSinglyLinkedQueue(Generic[T]):
         self._size -= 1
         head.next = None
         return head.value
+
+@dataclass(eq=False)
+class _DoublyLinkNode(Generic[T]):
+    """双向链表内部节点。"""
+
+    value: T
+    prev: "_DoublyLinkNode[T] | None" = None
+    next: "_DoublyLinkNode[T] | None" = None
+
+
+class DoublyLinkedQueue(Generic[T]):
+    """基于有序非循环双向链表的优先队列。"""
+
+    def __init__(self) -> None:
+        self._head: _DoublyLinkNode[T] | None = None
+        self._tail: _DoublyLinkNode[T] | None = None
+        self._size = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def push(self, item: T) -> None:
+        """按升序插入，相等元素插入已有相等元素之后。"""
+        node = _DoublyLinkNode(item)
+        # 从尾部反向寻找最后一个不大于新元素的节点。
+        # 仅依赖 __lt__，与其他优先队列的比较接口一致。
+        current = self._tail
+        while current is not None and item < current.value:
+            current = current.prev
+
+        if current is None:
+            node.next = self._head
+            if self._head is None:
+                self._tail = node
+            else:
+                self._head.prev = node
+            self._head = node
+        else:
+            following = current.next
+            node.prev = current
+            node.next = following
+            current.next = node
+            if following is None:
+                self._tail = node
+            else:
+                following.prev = node
+
+        self._size += 1
+
+    def peek(self) -> T:
+        """返回头节点的值，不删除元素。"""
+        if self._head is None:
+            raise IndexError("优先队列为空")
+        return self._head.value
+
+    def pop(self) -> T:
+        """删除头节点，并维护正向与反向链接。"""
+        head = self._head
+        if head is None:
+            raise IndexError("优先队列为空")
+
+        self._head = head.next
+        if self._head is None:
+            self._tail = None
+        else:
+            self._head.prev = None
+
+        head.next = None
+        head.prev = None
+        self._size -= 1
+        return head.value
