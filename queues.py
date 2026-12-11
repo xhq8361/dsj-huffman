@@ -411,3 +411,62 @@ class CircularDoublyLinkedQueue(Generic[T]):
         head.prev = head.next = None
         self._size -= 1
         return head.value
+
+
+class StaticLinkedQueue(Generic[T]):
+    """固定容量的有序静态链表：使用数组下标及空闲游标链。"""
+
+    def __init__(self, capacity: int = 1024) -> None:
+        if not isinstance(capacity, int) or capacity < 0:
+            raise ValueError("容量必须为非负整数")
+        self._capacity = capacity
+        self._values: list[T | None] = [None] * capacity
+        self._next = [i + 1 for i in range(capacity)]
+        if capacity:
+            self._next[-1] = -1
+        self._free = 0 if capacity else -1
+        self._head = -1
+        self._size = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def push(self, item: T) -> None:
+        """先查找有序插入位置，再从空闲链分配一个槽位。"""
+        if self._free == -1:
+            raise OverflowError("静态优先队列已满")
+        previous, current = -1, self._head
+        while current != -1:
+            value = self._values[current]
+            assert value is not None
+            if item < value:
+                break
+            previous, current = current, self._next[current]
+
+        index = self._free
+        self._free = self._next[index]
+        self._values[index] = item
+        self._next[index] = current
+        if previous == -1:
+            self._head = index
+        else:
+            self._next[previous] = index
+        self._size += 1
+
+    def peek(self) -> T:
+        if self._head == -1:
+            raise IndexError("优先队列为空")
+        value = self._values[self._head]
+        assert value is not None
+        return value
+
+    def pop(self) -> T:
+        """删除头结点，将槽位归还空闲链供后续复用。"""
+        value = self.peek()
+        index = self._head
+        self._head = self._next[index]
+        self._values[index] = None
+        self._next[index] = self._free
+        self._free = index
+        self._size -= 1
+        return value

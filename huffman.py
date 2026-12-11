@@ -14,6 +14,7 @@ from queues import (
     CircularSinglyLinkedQueue,
     DoublyLinkedQueue,
     CircularDoublyLinkedQueue,
+    StaticLinkedQueue,
 )
 
 
@@ -57,6 +58,7 @@ def build_tree(
         | CircularSinglyLinkedQueue[Node]
         | DoublyLinkedQueue[Node]
         | CircularDoublyLinkedQueue[Node]
+        | StaticLinkedQueue[Node]
     )
 
     if queue_type == "heap":
@@ -71,6 +73,8 @@ def build_tree(
         queue = DoublyLinkedQueue()
     elif queue_type == "circular_doubly":
         queue = CircularDoublyLinkedQueue()
+    elif queue_type == "static":
+        queue = StaticLinkedQueue(capacity=len(freqs))
     else:
         raise ValueError(f"未知的优先队列类型：{queue_type}")
 

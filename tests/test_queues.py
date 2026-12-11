@@ -12,6 +12,7 @@ from queues import (
     CircularSinglyLinkedQueue,
     DoublyLinkedQueue,
     CircularDoublyLinkedQueue,
+    StaticLinkedQueue,
 )
 
 
@@ -22,6 +23,7 @@ QueueType = (
     | type[CircularSinglyLinkedQueue[int]]
     | type[DoublyLinkedQueue[int]]
     | type[CircularDoublyLinkedQueue[int]]
+    | type[StaticLinkedQueue[int]]
 )
 
 
@@ -33,6 +35,7 @@ QueueType = (
         CircularSinglyLinkedQueue,
         DoublyLinkedQueue,
         CircularDoublyLinkedQueue,
+        StaticLinkedQueue,
     ]
 )
 def queue_type(request: pytest.FixtureRequest) -> QueueType:
@@ -473,3 +476,103 @@ def test_circular_doubly_random_links() -> None:
     while expected:
         assert queue.pop() == expected.pop(0)
         _assert_circular_doubly(queue, expected)
+
+
+def _assert_static_links(queue: StaticLinkedQueue[int]) -> None:
+    """验证活动链与空闲链无环、互斥且覆盖全部槽位。"""
+    seen: set[int] = set()
+    values: list[int] = []
+    index = queue._head
+    while index != -1:
+        assert 0 <= index < queue._capacity and index not in seen
+        seen.add(index)
+        value = queue._values[index]
+        assert value is not None
+        values.append(value)
+        index = queue._next[index]
+    assert values == sorted(values)
+    assert len(values) == len(queue)
+    index = queue._free
+    while index != -1:
+        assert 0 <= index < queue._capacity and index not in seen
+        seen.add(index)
+        assert queue._values[index] is None
+        index = queue._next[index]
+    assert seen == set(range(queue._capacity))
+    assert len(queue._values) == len(queue._next) == queue._capacity
+
+
+def test_static_capacity_boundaries() -> None:
+    with pytest.raises(ValueError):
+        StaticLinkedQueue(-1)
+    queue = StaticLinkedQueue[int](0)
+    with pytest.raises(OverflowError):
+        queue.push(1)
+    _assert_static_links(queue)
+    queue = StaticLinkedQueue[int](1)
+    queue.push(3)
+    with pytest.raises(OverflowError):
+        queue.push(2)
+    assert queue.pop() == 3
+    _assert_static_links(queue)
+
+
+def test_static_slot_reuse() -> None:
+    queue = StaticLinkedQueue[int](2)
+    queue.push(3)
+    queue.push(5)
+    index = queue._head
+    assert queue.pop() == 3
+    assert queue._free == index
+    queue.push(1)
+    assert queue._head == index
+    assert queue.pop() == 1
+    assert queue.pop() == 5
+    _assert_static_links(queue)
+
+
+def test_static_insert_positions() -> None:
+    queue = StaticLinkedQueue[int](5)
+    for value in [4, 2, 8, 6, 4]:
+        queue.push(value)
+        _assert_static_links(queue)
+    assert [queue.pop() for _ in range(5)] == [2, 4, 4, 6, 8]
+    _assert_static_links(queue)
+
+
+def test_static_equal_priority_stability() -> None:
+    class Item:
+        def __init__(self, priority: int) -> None:
+            self.priority = priority
+
+        def __lt__(self, other: 'Item') -> bool:
+            return self.priority < other.priority
+
+    queue = StaticLinkedQueue[Item](3)
+    first, second, third = Item(2), Item(2), Item(1)
+    for item in (first, second, third):
+        queue.push(item)
+    assert queue.pop() is third
+    assert queue.pop() is first
+    assert queue.pop() is second
+
+
+def test_static_random_links() -> None:
+    rng = random.Random(42)
+    queue = StaticLinkedQueue[int](32)
+    reference: list[int] = []
+    for _ in range(1000):
+        if not reference or (len(reference) < 32 and rng.random() < 0.6):
+            value = rng.randint(-20, 20)
+            queue.push(value)
+            reference.append(value)
+        else:
+            value = min(reference)
+            reference.remove(value)
+            assert queue.pop() == value
+        _assert_static_links(queue)
+    while reference:
+        value = min(reference)
+        reference.remove(value)
+        assert queue.pop() == value
+        _assert_static_links(queue)
