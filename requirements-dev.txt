@@ -1,0 +1,5 @@
+# Huffman Studio - Development Dependencies
+
+-r requirements.txt
+
+pytest==9.2.0

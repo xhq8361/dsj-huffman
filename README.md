@@ -280,9 +280,24 @@ python -m venv .venv
 
 ### 9.3 安装依赖
 
+仅运行软件：
+
 ```powershell
-.\.venv\Scripts\python.exe -m pip install PySide6 pytest
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+运行软件及自动化测试：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+项目采用独立的运行依赖与开发依赖管理方式。
+
+- `requirements.txt`：软件运行所需的直接依赖。
+- `requirements-dev.txt`：开发及自动化测试所需的直接依赖。
+
+建议使用与项目开发环境一致的 Python 3.15.3。
 
 ### 9.4 启动图形界面
 
@@ -440,3 +455,10 @@ python -m pytest tests/ -q
 
 当前主要面向 UTF-8 文本文件压缩场景，
 不以替代 ZIP、7-Zip 等通用压缩工具为目标。
+
+## 15. 项目文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [软件使用说明](docs/USER_GUIDE.md) | 软件安装、启动与操作说明 |
+| [系统架构设计](docs/ARCHITECTURE.md) | 分层架构、核心算法、业务流程与测试设计 |
