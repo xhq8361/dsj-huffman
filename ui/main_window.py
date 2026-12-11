@@ -31,7 +31,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle(
-            "Huffman Studio v1.0 | "
+            "Huffman Studio v1.1.0 | "
             "哈夫曼编码与译码系统"
         )
 
@@ -410,7 +410,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(name)
 
         info = QLabel(
-            "Version 1.0\n\n"
+            "Version 1.1.0\n\n"
             "哈夫曼编码与译码系统\n"
             "数据结构课程设计 · 选题 4.5\n\n"
             "开发语言：Python\n"

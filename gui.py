@@ -17,7 +17,7 @@ def main() -> int:
 
     # 应用程序基本信息
     app.setApplicationName("Huffman Studio")
-    app.setApplicationVersion("1.0.0")
+    app.setApplicationVersion("1.1.0")
 
     # 全局界面样式
     app.setStyle("Fusion")
