@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QSizePolicy,
 )
+from ui.queue_options import populate_queue_combo
 from services.analysis_service import (
     SymbolInfo,
     AnalysisResult,
@@ -178,24 +179,7 @@ class AnalysisPage(QWidget):
         layout.addLayout(file_row)
 
         # 将队列选择与操作按钮合并到同一行。
-        self.queue_combo.addItem(
-            "二叉最小堆（推荐）",
-            "heap",
-        )
-
-        self.queue_combo.addItem(
-            "无序顺序表",
-            "list",
-        )
-
-        self.queue_combo.addItem(
-            "有序单链表",
-            "linked",
-        )
-
-        self.queue_combo.setToolTip(
-            "选择构建哈夫曼树使用的优先队列"
-        )
+        populate_queue_combo(self.queue_combo)
 
         self.run_button.setObjectName(
             "primaryButton"

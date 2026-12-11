@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
+from ui.queue_options import populate_queue_combo
 from services.file_service import read_frequencies
 from services.analysis_service import display_symbol
 from huffman import Node, build_tree
@@ -568,20 +569,7 @@ class TreePage(QWidget):
         layout.addLayout(file_row)
 
         # 队列选择及操作按钮。
-        self.queue_combo.addItem(
-            "二叉最小堆（推荐）",
-            "heap",
-        )
-
-        self.queue_combo.addItem(
-            "无序顺序表",
-            "list",
-        )
-
-        self.queue_combo.addItem(
-            "有序单链表",
-            "linked",
-        )
+        populate_queue_combo(self.queue_combo)
 
         self.run_button.setObjectName(
             "primaryButton"

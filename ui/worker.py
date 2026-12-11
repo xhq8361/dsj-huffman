@@ -57,6 +57,7 @@ class CodecWorker(QThread):
                 result = decompress_file(
                     source=self.source,
                     target=self.target,
+                    queue_type=self.queue_type,
                     log=self.log.emit,
                 )
 

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMessageBox,
 )
+from ui.queue_options import populate_queue_combo
 from services.file_service import (
     path_exists,
     unique_path,
@@ -268,31 +269,10 @@ class CodecPage(QWidget):
 
         layout.addLayout(output_row)
 
-        # 优先队列选择。
-        if self.is_encode:
-
-            layout.addWidget(
-                QLabel("优先队列实现")
-            )
-
-            self.queue_combo.addItem(
-                "二叉最小堆（推荐）— O(n log n)",
-                "heap",
-            )
-
-            self.queue_combo.addItem(
-                "无序顺序表 — O(n²)",
-                "list",
-            )
-
-            self.queue_combo.addItem(
-                "有序单链表 — O(n²)",
-                "linked",
-            )
-
-            layout.addWidget(
-                self.queue_combo
-            )
+        # 压缩和解压均可选择建树使用的优先队列。
+        layout.addWidget(QLabel("优先队列实现"))
+        populate_queue_combo(self.queue_combo, show_complexity=True)
+        layout.addWidget(self.queue_combo)
 
         self.run_button.setObjectName(
             "primaryButton"
@@ -713,11 +693,7 @@ class CodecPage(QWidget):
 
         self._error = None
 
-        queue_type = (
-            str(self.queue_combo.currentData())
-            if self.is_encode
-            else "heap"
-        )
+        queue_type = str(self.queue_combo.currentData())
         self._clear_quick_actions()
 
         self._last_queue = queue_type
@@ -1307,21 +1283,15 @@ class CodecPage(QWidget):
                 ".cod"
             )
 
-            index = self.queue_combo.findData(
-                queue_type
-            )
-
-            if index >= 0:
-
-                self.queue_combo.setCurrentIndex(
-                    index
-                )
-
         else:
 
             target = source.with_name(
                 f"{source.stem}_restored.txt"
             )
+
+        index = self.queue_combo.findData(queue_type)
+        if index >= 0:
+            self.queue_combo.setCurrentIndex(index)
 
         self.output_edit.setText(
             str(target)
