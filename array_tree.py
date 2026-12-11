@@ -159,3 +159,101 @@ def build_array_codes(tree: ArrayTree) -> dict[int, str]:
             current = parent
         codes[node.symbol] = "".join(reversed(bits)) or "0"
     return codes
+
+
+def _validate_decode_tree(tree: ArrayTree) -> None:
+    """检查静态树的游标、权值和节点连接，防止错误结构进入译码。"""
+    nodes = tree.nodes
+    root = tree.root
+    if root == NULL_INDEX:
+        if nodes:
+            raise ValueError("空树不能包含节点")
+        return
+    if not 0 <= root < len(nodes):
+        raise ValueError("根节点下标越界")
+
+    symbols: set[int] = set()
+    for index, node in enumerate(nodes):
+        if node.freq <= 0:
+            raise ValueError("节点权值必须为正数")
+        if index == root:
+            if node.parent != NULL_INDEX:
+                raise ValueError("根节点不能存在双亲")
+        else:
+            # 父节点总在子节点之后；每条双亲路径必须到达唯一的根。
+            if not index < node.parent < len(nodes):
+                raise ValueError("无效的双亲节点下标")
+            parent = nodes[node.parent]
+            if parent.is_leaf or (parent.left == index) == (parent.right == index):
+                raise ValueError("双亲与孩子的游标关系不一致")
+
+        if node.is_leaf:
+            assert node.symbol is not None
+            if not 0 <= node.symbol <= 255 or node.symbol in symbols:
+                raise ValueError("叶节点符号非法或重复")
+            symbols.add(node.symbol)
+            if node.left != NULL_INDEX or node.right != NULL_INDEX:
+                raise ValueError("叶节点不能包含孩子")
+        else:
+            left, right = node.left, node.right
+            if not (0 <= left < index and 0 <= right < index and left != right):
+                raise ValueError("无效的孩子节点下标")
+            if nodes[left].parent != index or nodes[right].parent != index:
+                raise ValueError("双亲与孩子的游标关系不一致")
+            if node.freq != nodes[left].freq + nodes[right].freq:
+                raise ValueError("内部节点权值与孩子权值之和不一致")
+
+
+def decode_array(
+    stream: bytes,
+    tree: ArrayTree,
+    length: int,
+    padding: int,
+) -> bytes:
+    """沿左右孩子游标解析位流，不构造链式树；非法输入引发 ValueError。"""
+    # 延迟导入，使静态数组的建树和编码表操作不依赖位流模块。
+    from bitio import BitReader
+
+    if length < 0:
+        raise ValueError("原始数据长度不能为负数")
+
+    reader = BitReader(stream, padding)
+    _validate_decode_tree(tree)
+    root = tree.root
+    if root == NULL_INDEX:
+        if length != 0 or reader.remaining() != 0:
+            raise ValueError("空哈夫曼树与编码数据不匹配")
+        return b""
+
+    nodes = tree.nodes
+    root_node = nodes[root]
+    if length == 0 or root_node.freq != length:
+        raise ValueError("哈夫曼树权值与原始数据长度不匹配")
+
+    # 单字符树没有分支，仍按原格式规定使用一位 0 表示一个字符。
+    if root_node.symbol is not None:
+        if reader.remaining() != length:
+            raise ValueError("单字符编码长度错误")
+        while reader.remaining() > 0:
+            if reader.read_bit() != 0:
+                raise ValueError("单字符编码必须为 0")
+        return bytes([root_node.symbol]) * length
+
+    result = bytearray()
+    current = root
+    while reader.remaining() > 0:
+        node = nodes[current]
+        current = node.left if reader.read_bit() == 0 else node.right
+        # 结构已预先验证，孩子游标均在合法范围内。
+        symbol = nodes[current].symbol
+        if symbol is not None:
+            result.append(symbol)
+            current = root
+            if len(result) > length:
+                raise ValueError("译码结果超过原始数据长度")
+
+    if current != root:
+        raise ValueError("位流末尾存在不完整的哈夫曼编码")
+    if len(result) != length:
+        raise ValueError("译码结果与原始数据长度不一致")
+    return bytes(result)
