@@ -11,6 +11,7 @@ from queues import (
     MinHeapQueue,
     CircularSinglyLinkedQueue,
     DoublyLinkedQueue,
+    CircularDoublyLinkedQueue,
 )
 
 
@@ -20,6 +21,7 @@ QueueType = (
     | type[MinHeapQueue[int]]
     | type[CircularSinglyLinkedQueue[int]]
     | type[DoublyLinkedQueue[int]]
+    | type[CircularDoublyLinkedQueue[int]]
 )
 
 
@@ -30,6 +32,7 @@ QueueType = (
         MinHeapQueue,
         CircularSinglyLinkedQueue,
         DoublyLinkedQueue,
+        CircularDoublyLinkedQueue,
     ]
 )
 def queue_type(request: pytest.FixtureRequest) -> QueueType:
@@ -377,3 +380,96 @@ def test_doubly_random_links() -> None:
         else:
             assert queue.pop() == expected.pop(0)
         _assert_doubly(queue, expected)
+
+
+def _assert_circular_doubly(queue: CircularDoublyLinkedQueue[int], expected: list[int]) -> None:
+    """检查正反向闭环、节点身份、长度及排序。"""
+    assert len(queue) == len(expected)
+    head, tail = queue._head, queue._tail
+    if not expected:
+        assert head is None and tail is None
+        return
+    assert head is not None and tail is not None
+    assert head.prev is tail and tail.next is head
+    nodes = []
+    seen = set()
+    current, previous = head, tail
+    for value in expected:
+        assert current is not None and id(current) not in seen
+        seen.add(id(current))
+        assert current.value == value and current.prev is previous
+        nodes.append(current)
+        previous, current = current, current.next
+    assert current is head and previous is tail
+    current, following = tail, head
+    for node in reversed(nodes):
+        assert current is node and current.next is following
+        following, current = current, current.prev
+    assert current is tail and following is head
+
+
+def test_circular_doubly_single_and_reuse() -> None:
+    queue = CircularDoublyLinkedQueue[int]()
+    _assert_circular_doubly(queue, [])
+    for value in (10, -1, 0):
+        queue.push(value)
+        _assert_circular_doubly(queue, [value])
+        assert queue._head is queue._tail
+        assert queue.pop() == value
+        _assert_circular_doubly(queue, [])
+
+
+def test_circular_doubly_insert_positions() -> None:
+    queue = CircularDoublyLinkedQueue[int]()
+    expected = []
+    for value in (5, 2, 8, 4, 8, 2, 0, 9):
+        queue.push(value)
+        expected.append(value)
+        expected.sort()
+        _assert_circular_doubly(queue, expected)
+
+
+def test_circular_doubly_pop_links() -> None:
+    queue = CircularDoublyLinkedQueue[int]()
+    expected = [1, 2, 3, 4]
+    for value in expected:
+        queue.push(value)
+    while expected:
+        removed = queue._head
+        assert removed is not None
+        assert queue.pop() == expected.pop(0)
+        assert removed.prev is None and removed.next is None
+        _assert_circular_doubly(queue, expected)
+
+
+def test_circular_doubly_equal_priority_stability() -> None:
+    class Item:
+        def __init__(self, priority: int, label: str) -> None:
+            self.priority = priority
+            self.label = label
+
+        def __lt__(self, other: "Item") -> bool:
+            return self.priority < other.priority
+
+    queue = CircularDoublyLinkedQueue[Item]()
+    for priority, label in ((2, "a"), (1, "b"), (2, "c"), (1, "d")):
+        queue.push(Item(priority, label))
+    assert [queue.pop().label for _ in range(4)] == ["b", "d", "a", "c"]
+
+
+def test_circular_doubly_random_links() -> None:
+    rng = random.Random(42)
+    queue = CircularDoublyLinkedQueue[int]()
+    expected = []
+    for _ in range(500):
+        if not expected or rng.random() < 0.6:
+            value = rng.randint(-20, 20)
+            queue.push(value)
+            expected.append(value)
+            expected.sort()
+        else:
+            assert queue.pop() == expected.pop(0)
+        _assert_circular_doubly(queue, expected)
+    while expected:
+        assert queue.pop() == expected.pop(0)
+        _assert_circular_doubly(queue, expected)

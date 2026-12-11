@@ -348,3 +348,66 @@ class DoublyLinkedQueue(Generic[T]):
         head.prev = None
         self._size -= 1
         return head.value
+
+
+class CircularDoublyLinkedQueue(Generic[T]):
+    """基于有序循环双链表的优先队列。"""
+
+    def __init__(self) -> None:
+        self._head: _DoublyLinkNode[T] | None = None
+        self._tail: _DoublyLinkNode[T] | None = None
+        self._size = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def push(self, item: T) -> None:
+        """升序插入，同优先级元素保持插入顺序。"""
+        node = _DoublyLinkNode(item)
+        head, tail = self._head, self._tail
+        if head is None:
+            node.prev = node.next = node
+            self._head = self._tail = node
+        else:
+            assert tail is not None
+            if item < head.value:
+                # 在首尾之间插入，并更新头节点。
+                previous, following = tail, head
+                self._head = node
+            else:
+                # 反向查找；到达头节点即停止，避免循环遍历。
+                previous = tail
+                while previous is not head and item < previous.value:
+                    assert previous.prev is not None
+                    previous = previous.prev
+                following = previous.next
+                assert following is not None
+                if previous is tail:
+                    self._tail = node
+            node.prev, node.next = previous, following
+            previous.next = node
+            following.prev = node
+        self._size += 1
+
+    def peek(self) -> T:
+        """返回最小元素但不删除。"""
+        if self._head is None:
+            raise IndexError("优先队列为空")
+        return self._head.value
+
+    def pop(self) -> T:
+        """删除头节点，维护双向循环关系并断开旧节点。"""
+        head = self._head
+        if head is None:
+            raise IndexError("优先队列为空")
+        if self._size == 1:
+            self._head = self._tail = None
+        else:
+            tail, following = self._tail, head.next
+            assert tail is not None and following is not None
+            tail.next = following
+            following.prev = tail
+            self._head = following
+        head.prev = head.next = None
+        self._size -= 1
+        return head.value
