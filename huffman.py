@@ -11,6 +11,7 @@ from queues import (
     UnsortedListQueue,
     SortedLinkedQueue,
     MinHeapQueue,
+    CircularSinglyLinkedQueue,
 )
 
 
@@ -51,6 +52,7 @@ def build_tree(
         MinHeapQueue[Node]
         | UnsortedListQueue[Node]
         | SortedLinkedQueue[Node]
+        | CircularSinglyLinkedQueue[Node]
     )
 
     if queue_type == "heap":
@@ -59,6 +61,8 @@ def build_tree(
         queue = UnsortedListQueue()
     elif queue_type == "linked":
         queue = SortedLinkedQueue()
+    elif queue_type == "circular":
+        queue = CircularSinglyLinkedQueue()
     else:
         raise ValueError(f"未知的优先队列类型：{queue_type}")
 

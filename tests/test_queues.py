@@ -1,5 +1,5 @@
 
-"""三种优先队列的统一功能测试。"""
+"""优先队列的统一功能测试。"""
 
 import random
 
@@ -9,6 +9,7 @@ from queues import (
     UnsortedListQueue,
     SortedLinkedQueue,
     MinHeapQueue,
+    CircularSinglyLinkedQueue,
 )
 
 
@@ -16,6 +17,7 @@ QueueType = (
     type[UnsortedListQueue[int]]
     | type[SortedLinkedQueue[int]]
     | type[MinHeapQueue[int]]
+    | type[CircularSinglyLinkedQueue[int]]
 )
 
 
@@ -24,6 +26,7 @@ QueueType = (
         UnsortedListQueue,
         SortedLinkedQueue,
         MinHeapQueue,
+        CircularSinglyLinkedQueue,
     ]
 )
 def queue_type(request: pytest.FixtureRequest) -> QueueType:
@@ -190,3 +193,86 @@ def test_random_operations(queue_type: QueueType) -> None:
         assert queue.pop() == expected
 
     assert len(queue) == 0
+
+
+def _assert_circular(queue: CircularSinglyLinkedQueue[int], expected: list[int]) -> None:
+    """检查节点数量、升序、头尾及真实的循环链接。"""
+    assert len(queue) == len(expected)
+    if not expected:
+        assert queue._head is None and queue._tail is None
+        return
+
+    head, tail = queue._head, queue._tail
+    assert head is not None and tail is not None
+    assert tail.next is head
+    current = head
+    seen = set()
+    for i, value in enumerate(expected):
+        assert current is not None
+        assert id(current) not in seen
+        seen.add(id(current))
+        assert current.value == value
+        if i == len(expected) - 1:
+            assert current is tail
+        current = current.next
+    assert current is head
+
+
+def test_circular_single_and_reuse() -> None:
+    queue = CircularSinglyLinkedQueue[int]()
+    _assert_circular(queue, [])
+    for value in (10, -1, 0):
+        queue.push(value)
+        _assert_circular(queue, [value])
+        assert queue.pop() == value
+        _assert_circular(queue, [])
+
+
+def test_circular_insert_positions() -> None:
+    queue = CircularSinglyLinkedQueue[int]()
+    expected = []
+    for value in (5, 2, 8, 4, 8, 2, 0, 9):
+        queue.push(value)
+        expected.append(value)
+        expected.sort()
+        _assert_circular(queue, expected)
+
+
+def test_circular_pop_links() -> None:
+    queue = CircularSinglyLinkedQueue[int]()
+    expected = [1, 2, 3, 4]
+    for value in expected:
+        queue.push(value)
+    while expected:
+        assert queue.pop() == expected.pop(0)
+        _assert_circular(queue, expected)
+
+
+def test_circular_equal_priority_stability() -> None:
+    class Item:
+        def __init__(self, priority: int, label: str) -> None:
+            self.priority = priority
+            self.label = label
+
+        def __lt__(self, other: "Item") -> bool:
+            return self.priority < other.priority
+
+    queue = CircularSinglyLinkedQueue[Item]()
+    for priority, label in ((2, "a"), (1, "b"), (2, "c"), (1, "d")):
+        queue.push(Item(priority, label))
+    assert [queue.pop().label for _ in range(4)] == ["b", "d", "a", "c"]
+
+
+def test_circular_random_links() -> None:
+    rng = random.Random(42)
+    queue = CircularSinglyLinkedQueue[int]()
+    expected = []
+    for _ in range(500):
+        if not expected or rng.random() < 0.6:
+            value = rng.randint(-20, 20)
+            queue.push(value)
+            expected.append(value)
+            expected.sort()
+        else:
+            assert queue.pop() == expected.pop(0)
+        _assert_circular(queue, expected)

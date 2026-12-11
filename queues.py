@@ -1,5 +1,5 @@
 
-"""三种优先队列的数据结构实现。"""
+"""优先队列的数据结构实现。"""
 
 from dataclasses import dataclass
 from typing import Generic, TypeVar, Protocol, Self
@@ -207,3 +207,73 @@ class MinHeapQueue(Generic[T]):
             )
 
             index = smallest
+
+
+class CircularSinglyLinkedQueue(Generic[T]):
+    """基于有序循环单链表的优先队列。"""
+
+    def __init__(self) -> None:
+        """空队列的头、尾均为空；非空时尾节点指向头节点。"""
+        self._head: _LinkNode[T] | None = None
+        self._tail: _LinkNode[T] | None = None
+        self._size = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def push(self, item: T) -> None:
+        """按升序插入，相等元素放在已有相等元素之后。"""
+        node = _LinkNode(item)
+        head = self._head
+        tail = self._tail
+
+        if head is None:
+            node.next = node
+            self._head = self._tail = node
+        else:
+            assert tail is not None
+
+            if item < head.value:
+                node.next = head
+                self._head = node
+                tail.next = node
+            else:
+                current = head
+                # 到达尾节点时停止，避免循环链表无限遍历。
+                while current is not tail:
+                    following = current.next
+                    assert following is not None
+                    if item < following.value:
+                        break
+                    current = following
+
+                node.next = current.next
+                current.next = node
+                if current is tail:
+                    self._tail = node
+
+        self._size += 1
+
+    def peek(self) -> T:
+        """返回最小元素但不删除。"""
+        if self._head is None:
+            raise IndexError("优先队列为空")
+        return self._head.value
+
+    def pop(self) -> T:
+        """删除最小元素，并维护循环关系。"""
+        head = self._head
+        if head is None:
+            raise IndexError("优先队列为空")
+
+        if self._size == 1:
+            self._head = self._tail = None
+        else:
+            tail = self._tail
+            assert tail is not None and head.next is not None
+            self._head = head.next
+            tail.next = self._head
+
+        self._size -= 1
+        head.next = None
+        return head.value
