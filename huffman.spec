@@ -1,19 +1,32 @@
+
 # -*- mode: python ; coding: utf-8 -*-
+
+from pathlib import Path
+
+
+ROOT = Path(SPECPATH)
+ASSETS = ROOT / "assets"
 
 
 a = Analysis(
     ['main.py'],
-    pathex=[],
+    pathex=[str(ROOT)],
     binaries=[],
     datas=[],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        'PySide6',
+        'pytest',
+        'docx',
+        'lxml',
+    ],
     noarchive=False,
     optimize=0,
 )
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -26,7 +39,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=True,
@@ -35,4 +48,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=str(ASSETS / 'huffman.ico'),
+    version=str(ASSETS / 'version_cli.txt'),
 )

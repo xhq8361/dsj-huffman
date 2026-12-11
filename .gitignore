@@ -12,7 +12,12 @@ venv/
 # ===== 打包产物 =====
 build/
 dist/
+# 忽略自动生成的 PyInstaller 配置
 *.spec
+
+# 保留项目正式打包配置
+!/huffman.spec
+!/huffman_studio.spec
 !huffman.spec
 
 # ===== IDE 与系统 =====
@@ -39,3 +44,5 @@ restored.txt
 
 # 大体积截图与导出图片不进仓库
 samples/*.png
+# 文件保护测试产物
+/samples/protected_test.txt
