@@ -53,6 +53,7 @@ from services.analysis_service import display_symbol
 from huffman import Node, build_tree
 from array_tree import ArrayTree, build_array_tree
 from ui.tree_options import ArrayNodeView
+from ui.array_table import ArrayTableDialog
 
 # ==================== 绘图配置 ====================
 
@@ -481,6 +482,10 @@ class TreePage(QWidget):
             "全屏查看"
         )
 
+        self.array_table_button = QPushButton("查看静态数组节点表")
+        self.array_table_button.setEnabled(False)
+        self.array_table_button.clicked.connect(self._open_array_table)
+
         self.progress_bar = QProgressBar()
 
         self.scene = QGraphicsScene(self)
@@ -715,6 +720,11 @@ class TreePage(QWidget):
 
         layout.addLayout(toolbar)
 
+        array_row = QHBoxLayout()
+        array_row.addWidget(self.array_table_button)
+        array_row.addStretch()
+        layout.addLayout(array_row)
+
         # 剩余空间优先分配给绘图区。
         layout.addWidget(
             self.view,
@@ -837,6 +847,7 @@ class TreePage(QWidget):
 
         self.root = None
         self.array_tree = None
+        self.array_table_button.setEnabled(False)
 
         self.node_items.clear()
         self.edge_items.clear()
@@ -969,6 +980,7 @@ class TreePage(QWidget):
             not busy
         )
         self.tree_combo.setEnabled(not busy)
+        self.array_table_button.setEnabled(not busy and self.array_tree is not None)
 
         self.run_button.setEnabled(
             not busy
@@ -1121,6 +1133,17 @@ class TreePage(QWidget):
         )
 
         self.progress_bar.setValue(100)
+
+    @Slot()
+    def _open_array_table(self) -> None:
+        """展示当前建树结果，不重新建树或转换存储结构。"""
+        if self.is_busy() or self.array_tree is None:
+            return
+        dialog = ArrayTableDialog(self.array_tree, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     # ==================== 树结构绘制 ====================
 
