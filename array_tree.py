@@ -122,3 +122,40 @@ def build_array_tree(
     assert used == len(nodes)
     # 冻结已填满的节点表，避免调用方改变树的容量或节点内容。
     return ArrayTree(tuple(get(i) for i in range(used)), root)
+
+
+def build_array_codes(tree: ArrayTree) -> dict[int, str]:
+    """沿叶节点的双亲游标回溯，生成与链式树一致的编码表。"""
+    if tree.root == NULL_INDEX:
+        if tree.nodes:
+            raise ValueError("空树不能包含节点")
+        return {}
+    if not 0 <= tree.root < len(tree.nodes):
+        raise ValueError("根节点下标越界")
+    if tree.nodes[tree.root].parent != NULL_INDEX:
+        raise ValueError("根节点不能存在双亲")
+
+    codes: dict[int, str] = {}
+    for index, node in enumerate(tree.nodes):
+        if not node.is_leaf:
+            continue
+        assert node.symbol is not None
+        if node.symbol in codes:
+            raise ValueError("重复的叶节点符号")
+        bits: list[str] = []
+        current = index
+        while current != tree.root:
+            parent = tree.nodes[current].parent
+            # 建树时父节点总在子节点之后，亦可防止循环回溯。
+            if not current < parent < len(tree.nodes):
+                raise ValueError("无效的双亲节点下标")
+            parent_node = tree.nodes[parent]
+            if parent_node.left == current and parent_node.right != current:
+                bits.append("0")
+            elif parent_node.right == current and parent_node.left != current:
+                bits.append("1")
+            else:
+                raise ValueError("双亲与孩子的游标关系不一致")
+            current = parent
+        codes[node.symbol] = "".join(reversed(bits)) or "0"
+    return codes
