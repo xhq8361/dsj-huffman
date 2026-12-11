@@ -409,6 +409,24 @@ def validate_results(
             (result.symbol_count, result.tree_type), []
         ).append(result)
 
+    # 同一文件应描述同一实验方案，避免曲线跨缺失规模连线。
+    by_size: dict[int, list[BenchmarkResult]] = {}
+    for result in results:
+        by_size.setdefault(result.symbol_count, []).append(result)
+
+    expected = None
+    for size, rows in by_size.items():
+        keys = {(row.queue_type, row.tree_type) for row in rows}
+        if expected is None:
+            expected = keys
+        elif keys != expected:
+            raise ValueError("不同符号规模的实验组合不一致")
+        if len({row.tree_type for row in rows}) > 1:
+            if keys != {("heap", "pointer"), ("heap", "array")}:
+                raise ValueError("两种树存储对比必须固定使用最小堆")
+            if len({row.repeat for row in rows}) != 1:
+                raise ValueError(f"{size} 种符号的树存储实验重复次数不一致")
+
     for (size, tree_type), group in groups.items():
 
         if {
@@ -446,11 +464,11 @@ def load_benchmark_csv(
         encoding="utf-8-sig",
     ) as file:
 
-        reader = csv.DictReader(file)
+        reader = csv.DictReader(file, strict=True)
 
-        if not set(CSV_FIELDS).issubset(
-            reader.fieldnames or []
-        ):
+        headers = reader.fieldnames or []
+        if (len(headers) != len(set(headers))
+            or set(headers) not in (set(CSV_FIELDS), set(CSV_FIELDS) | {"tree_type"})):
             raise ValueError(
                 "CSV 文件字段不符合实验格式"
             )
@@ -464,6 +482,9 @@ def load_benchmark_csv(
         ):
 
             try:
+
+                if None in row or any(value is None for value in row.values()):
+                    raise ValueError("字段数量与表头不一致")
 
                 result = BenchmarkResult(
                     symbol_count=int(row["symbol_count"]),

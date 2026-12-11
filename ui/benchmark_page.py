@@ -1947,7 +1947,8 @@ class BenchmarkPage(QWidget):
         try:
 
             results = load_benchmark_csv(
-                Path(filename)
+                Path(filename),
+                allow_extended=True,
             )
 
             self._display_results(
@@ -1960,6 +1961,7 @@ class BenchmarkPage(QWidget):
             ValueError,
             TypeError,
             csv.Error,
+            UnicodeError,
         ) as error:
 
             QMessageBox.warning(
