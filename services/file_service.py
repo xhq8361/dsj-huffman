@@ -135,3 +135,30 @@ def read_text(path: Path) -> bytes:
     data.decode("utf-8")
 
     return data
+
+def check_output(
+    source: Path,
+    target: Path,
+    suffix: str,
+) -> None:
+    """检查输出路径，禁止覆盖输入文件或已有文件。"""
+
+    if target.suffix.lower() != suffix:
+        raise ValueError(
+            f"输出文件后缀必须为 {suffix}"
+        )
+
+    if same_file(source, target):
+        raise ValueError(
+            "输入文件和输出文件不能相同"
+        )
+
+    if path_exists(target):
+        raise FileExistsError(
+            f"输出文件已存在：{target}"
+        )
+
+    if not target.parent.is_dir():
+        raise ValueError(
+            "输出文件所在目录不存在"
+        )

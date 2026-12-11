@@ -2,48 +2,27 @@
 """哈夫曼文件压缩与解压缩系统的命令行入口。"""
 
 import argparse
-from collections import Counter
+
 from pathlib import Path
-from statistics import mean, median
-from time import perf_counter_ns
-from services.file_service import read_text
-from codfile import (
-    MAX_UINT32,
-    CodFormatError,
-    calculate_crc32,
-    verify_crc32,
-    write_cod,
-    read_cod,
+
+# 保留原有导入接口，兼容已有测试。
+from services.file_service import (
+    read_text,
+    check_output,
 )
 
-from huffman import (
-    build_tree,
-    build_codes,
-    encode,
-    decode,
+from services.codec_service import (
+    compress_file as compress_service,
+    decompress_file as decompress_service,
+)
+
+from services.benchmark_service import (
+    QUEUE_TYPES,
+    benchmark_file,
 )
 
 
-QUEUE_TYPES = ("heap", "list", "linked")
-
-def check_output(
-    source: Path,
-    target: Path,
-    suffix: str,
-) -> None:
-    """检查输出路径，防止覆盖输入文件或已有文件。"""
-
-    if target.suffix.lower() != suffix:
-        raise ValueError(f"输出文件后缀必须为 {suffix}")
-
-    if source.resolve() == target.resolve():
-        raise ValueError("输入文件和输出文件不能相同")
-
-    if target.exists():
-        raise FileExistsError(f"输出文件已存在：{target}")
-
-    if not target.parent.is_dir():
-        raise ValueError("输出文件所在目录不存在")
+# ==================== 文件压缩 ====================
 
 
 def compress_file(
@@ -51,159 +30,150 @@ def compress_file(
     target: Path,
     queue_type: str = "heap",
 ) -> None:
-    """压缩 UTF-8 文本并输出统计信息，失败时引发异常。"""
+    """调用公共压缩服务并显示统计结果。"""
 
-    start = perf_counter_ns()
-
-    check_output(source, target, ".cod")
-
-    data = read_text(source)
-    freqs = Counter(data)
-
-    tree_start = perf_counter_ns()
-
-    root = build_tree(freqs, queue_type)
-
-    tree_ms = (perf_counter_ns() - tree_start) / 1_000_000
-
-    codes = build_codes(root)
-    payload, padding = encode(data, codes)
-
-    crc = calculate_crc32(data)
-
-    write_cod(
+    result = compress_service(
+        source,
         target,
-        freqs,
-        crc,
-        payload,
-        padding,
+        queue_type,
     )
 
-    elapsed_ms = (perf_counter_ns() - start) / 1_000_000
+    original_size = result["original_size"]
 
-    original_size = len(data)
-    compressed_size = target.stat().st_size
-    valid_bits = len(payload) * 8 - padding
+    compressed_size = result["compressed_size"]
 
     print("\n========== 压缩完成 ==========")
+
     print(f"输入文件：{source}")
+
     print(f"输出文件：{target}")
-    print(f"读取 {original_size} 字节，统计 {len(freqs)} 种符号")
-    print(f"建树耗时 {tree_ms:.3f} ms（{queue_type}）")
+
+    print(
+        f"读取 {original_size} 字节，"
+        f"统计 {result['symbol_count']} 种符号"
+    )
+
+    print(
+        f"建树耗时 {result['tree_ms']:.3f} ms"
+        f"（{queue_type}）"
+    )
 
     if original_size > 0:
-        ratio = compressed_size / original_size * 100
-        saving = 100 - ratio
-        average_length = valid_bits / original_size
 
         print(
             f"输出 {compressed_size} 字节，"
-            f"压缩率 {ratio:.2f}%，"
-            f"平均码长 {average_length:.2f} bit/符号"
+            f"压缩率 {result['ratio']:.2f}%，"
+            f"平均码长 "
+            f"{result['average_length']:.2f} bit/符号"
         )
 
-        print(f"空间节省率：{saving:.2f}%")
+        print(
+            f"空间节省率：{result['saving']:.2f}%"
+        )
 
         if compressed_size >= original_size:
-            print("提示：文件头开销或数据分布导致压缩后未缩小")
-    else:
-        print(f"输出 {compressed_size} 字节")
-        print("压缩率：不适用（原始文件为空）")
 
-    print(f"元数据大小：{17 + 5 * len(freqs)} 字节")
-    print(f"编码数据大小：{len(payload)} 字节")
-    print(f"有效编码位数：{valid_bits}")
-    print(f"补齐位数：{padding}")
-    print(f"CRC32：{crc:08X}")
-    print(f"总耗时：{elapsed_ms:.3f} ms")
+            print(
+                "提示：文件头开销或数据分布"
+                "导致压缩后未缩小"
+            )
+
+    else:
+
+        print(f"输出 {compressed_size} 字节")
+
+        print(
+            "压缩率：不适用（原始文件为空）"
+        )
+
+    print(
+        f"元数据大小："
+        f"{result['metadata_size']} 字节"
+    )
+
+    print(
+        f"编码数据大小："
+        f"{result['payload_size']} 字节"
+    )
+
+    print(
+        f"有效编码位数：{result['valid_bits']}"
+    )
+
+    print(
+        f"补齐位数：{result['padding']}"
+    )
+
+    print(
+        f"CRC32：{result['crc']}"
+    )
+
+    print(
+        f"总耗时：{result['elapsed_ms']:.3f} ms"
+    )
+
     print("==============================")
+
+
+# ==================== 文件解压 ====================
 
 
 def decompress_file(
     source: Path,
     target: Path,
 ) -> None:
-    """解压 COD 文件，完成全部校验后才写入原始数据。"""
+    """调用公共解压服务并显示统计结果。"""
 
-    start = perf_counter_ns()
-
-    if source.suffix.lower() != ".cod":
-        raise CodFormatError("不是本程序的压缩文件")
-
-    check_output(source, target, ".txt")
-
-    cod = read_cod(source)
-
-    root = build_tree(cod.freqs)
-
-    data = decode(
-        cod.payload,
-        root,
-        cod.original_length,
-        cod.padding,
+    result = decompress_service(
+        source,
+        target,
     )
 
-    # 在写入文件之前完成校验，防止输出损坏的数据。
-    verify_crc32(data, cod.crc)
-
-    if Counter(data) != cod.freqs:
-        raise CodFormatError("译码结果与频率表不一致")
-
-    data.decode("utf-8")
-
-    # 独占创建模式可以进一步防止意外覆盖已有文件。
-    with target.open("xb") as file:
-        file.write(data)
-
-    elapsed_ms = (perf_counter_ns() - start) / 1_000_000
-
     print("\n========== 解压完成 ==========")
+
     print(f"输入文件：{source}")
+
     print(f"输出文件：{target}")
-    print(f"压缩文件大小：{source.stat().st_size} 字节")
-    print(f"还原文件大小：{len(data)} 字节")
-    print(f"CRC32：{cod.crc:08X}")
-    print("完整性校验：通过")
-    print(f"总耗时：{elapsed_ms:.3f} ms")
+
+    print(
+        f"压缩文件大小："
+        f"{result['compressed_size']} 字节"
+    )
+
+    print(
+        f"还原文件大小："
+        f"{result['restored_size']} 字节"
+    )
+
+    print(
+        f"CRC32：{result['crc']}"
+    )
+
+    print(
+        f"完整性校验：{result['integrity']}"
+    )
+
+    print(
+        f"总耗时：{result['elapsed_ms']:.3f} ms"
+    )
+
     print("==============================")
+
+
+# ==================== 性能实验 ====================
 
 
 def benchmark(
     source: Path,
     repeat: int = 100,
 ) -> None:
-    """比较三种优先队列的建树耗时，非法次数引发 ValueError。"""
+    """调用公共实验服务并打印统计结果。"""
 
-    if repeat <= 0:
-        raise ValueError("实验重复次数必须为正整数")
-
-    data = read_text(source)
-    freqs = Counter(data)
-
-    results: dict[str, list[float]] = {
-        name: [] for name in QUEUE_TYPES
-    }
-
-    reference = build_tree(freqs, "heap")
-
-    # 预热并验证三种实现具有相同的建树结果。
-    for name in QUEUE_TYPES:
-        root = build_tree(freqs, name)
-
-        if root != reference:
-            raise RuntimeError("不同优先队列构建的树不一致")
-
-    for i in range(repeat):
-        # 轮换测试顺序，减小固定执行顺序对实验的影响。
-        offset = i % len(QUEUE_TYPES)
-        order = QUEUE_TYPES[offset:] + QUEUE_TYPES[:offset]
-
-        for name in order:
-            start = perf_counter_ns()
-            root = build_tree(freqs, name)
-            elapsed = perf_counter_ns() - start
-
-            results[name].append(elapsed / 1_000_000)
+    results = benchmark_file(
+        source,
+        repeat,
+        allow_empty=True,
+    )
 
     names = {
         "heap": "MinHeapQueue",
@@ -211,13 +181,28 @@ def benchmark(
         "linked": "SortedLinkedQueue",
     }
 
-    print("\n========== 优先队列性能实验 ==========")
+    print(
+        "\n========== 优先队列性能实验 =========="
+    )
+
     print(f"测试文件：{source}")
-    print(f"原始数据：{len(data)} 字节")
-    print(f"不同符号数量：{len(freqs)}")
-    print(f"每种实现重复次数：{repeat}")
+
+    print(
+        f"原始数据：{source.stat().st_size} 字节"
+    )
+
+    print(
+        f"不同符号数量：{results[0].symbol_count}"
+    )
+
+    print(
+        f"每种实现重复次数：{repeat}"
+    )
+
     print("计时范围：仅哈夫曼树构建")
+
     print("建树结果一致性：通过")
+
     print()
 
     print(
@@ -230,30 +215,38 @@ def benchmark(
 
     print("-" * 72)
 
-    for name in QUEUE_TYPES:
-        times = results[name]
+    for result in results:
 
         print(
-            f"{names[name]:<22}"
-            f"{mean(times):>12.6f}"
-            f"{median(times):>14.6f}"
-            f"{min(times):>12.6f}"
-            f"{max(times):>12.6f}"
+            f"{names[result.queue_type]:<22}"
+            f"{result.mean_ms:>12.6f}"
+            f"{result.median_ms:>14.6f}"
+            f"{result.min_ms:>12.6f}"
+            f"{result.max_ms:>12.6f}"
         )
 
     print("-" * 72)
 
     fastest = min(
-        QUEUE_TYPES,
-        key=lambda name: mean(results[name]),
+        results,
+        key=lambda result: result.mean_ms,
     )
 
-    print(f"本次实验平均耗时最短：{names[fastest]}")
-    print("======================================")
+    print(
+        "本次实验平均耗时最短："
+        f"{names[fastest.queue_type]}"
+    )
+
+    print(
+        "======================================"
+    )
+
+
+# ==================== CLI 参数解析 ====================
 
 
 def create_parser() -> argparse.ArgumentParser:
-    """创建命令行参数解析器并返回。"""
+    """创建命令行参数解析器。"""
 
     parser = argparse.ArgumentParser(
         description="哈夫曼编码与译码器（HUF1）",
@@ -264,6 +257,7 @@ def create_parser() -> argparse.ArgumentParser:
         required=True,
     )
 
+    # 压缩命令。
     encode_parser = subparsers.add_parser(
         "encode",
         help="压缩 TXT 文本文件",
@@ -289,6 +283,7 @@ def create_parser() -> argparse.ArgumentParser:
         help="优先队列类型，默认 heap",
     )
 
+    # 解压命令。
     decode_parser = subparsers.add_parser(
         "decode",
         help="解压 COD 文件",
@@ -307,6 +302,7 @@ def create_parser() -> argparse.ArgumentParser:
         help="输出 TXT 文件路径",
     )
 
+    # 性能实验命令。
     bench_parser = subparsers.add_parser(
         "bench",
         help="对比三种优先队列建树性能",
@@ -328,15 +324,26 @@ def create_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    """执行命令行任务，成功返回 0，处理失败返回 2。"""
+# ==================== 命令行入口 ====================
+
+
+def main(
+    argv: list[str] | None = None,
+) -> int:
+    """成功返回 0，处理失败返回 2。"""
 
     parser = create_parser()
+
     args = parser.parse_args(argv)
 
     try:
+
         if args.command == "encode":
-            target = args.output or args.input.with_suffix(".cod")
+
+            target = (
+                args.output
+                or args.input.with_suffix(".cod")
+            )
 
             compress_file(
                 args.input,
@@ -345,7 +352,11 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         elif args.command == "decode":
-            target = args.output or args.input.with_suffix(".txt")
+
+            target = (
+                args.output
+                or args.input.with_suffix(".txt")
+            )
 
             decompress_file(
                 args.input,
@@ -353,16 +364,26 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         elif args.command == "bench":
+
             benchmark(
                 args.input,
                 args.repeat,
             )
 
-    except (OSError, ValueError, RuntimeError) as error:
-        parser.exit(2, f"错误：{error}\n")
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+    ) as error:
+
+        parser.exit(
+            2,
+            f"错误：{error}\n",
+        )
 
     return 0
 
 
 if __name__ == "__main__":
+
     raise SystemExit(main())

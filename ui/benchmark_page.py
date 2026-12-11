@@ -1,16 +1,15 @@
-
 """Huffman Studio 性能对比实验页面。"""
-
+from services.benchmark_service import (
+    QUEUE_TYPES,
+    QUEUE_NAMES,
+    BenchmarkResult,
+    benchmark_file,
+    benchmark_multi,
+    load_benchmark_csv,
+    save_benchmark_csv,
+)
 import csv
-import math
-import random
-
-from collections import Counter
-from dataclasses import dataclass, fields
 from pathlib import Path
-from statistics import mean, median
-from time import perf_counter_ns
-
 from PySide6.QtCore import (
     Qt,
     QThread,
@@ -60,36 +59,16 @@ from PySide6.QtWidgets import (
     QDialog,
 )
 
-from main import read_text
-from huffman import build_tree
 
 
 # ==================== 实验配置 ====================
 
-QUEUE_TYPES = (
-    "heap",
-    "list",
-    "linked",
-)
-
-QUEUE_NAMES = {
-    "heap": "二叉最小堆",
-    "list": "无序顺序表",
-    "linked": "有序单链表",
-}
 
 QUEUE_COLORS = {
     "heap": "#6395dc",
     "list": "#e9b65a",
     "linked": "#65b99b",
 }
-
-SYMBOL_SIZES = (
-    8, 16, 32, 64, 128, 256
-)
-
-RANDOM_SEED = 42
-TOTAL_FREQUENCY = 32768
 
 CHART_BACKGROUND = "#25262b"
 PLOT_BACKGROUND = "#1e1f22"
@@ -98,459 +77,46 @@ AXIS_COLOR = "#b8bdc7"
 GRID_COLOR = "#393b40"
 
 
-# ==================== 实验数据结构 ====================
-
-
-@dataclass(frozen=True)
-class BenchmarkResult:
-    """保存一组优先队列性能实验结果。"""
-
-    symbol_count: int
-    queue_type: str
-    repeat: int
-    mean_ms: float
-    median_ms: float
-    min_ms: float
-    max_ms: float
-
-
-CSV_FIELDS = [
-    field.name
-    for field in fields(BenchmarkResult)
-]
-
-
-def generate_frequencies(
-    size: int,
-    rng: random.Random,
-    total: int = TOTAL_FREQUENCY,
-) -> dict[int, int]:
-    """生成总频率固定的实验频率表。"""
-
-    if not 1 <= size <= 256:
-        raise ValueError(
-            "符号数量必须在 1～256 之间"
-        )
-
-    if total < size:
-        raise ValueError(
-            "总频率不能小于符号数量"
-        )
-
-    counts = [1] * size
-
-    for _ in range(total - size):
-        counts[rng.randrange(size)] += 1
-
-    return dict(enumerate(counts))
-
-
-def validate_result(
-    result: BenchmarkResult,
-) -> None:
-    """验证单条实验记录的合法性。"""
-
-    if not 1 <= result.symbol_count <= 256:
-        raise ValueError("符号数量非法")
-
-    if result.queue_type not in QUEUE_TYPES:
-        raise ValueError(
-            "未知的优先队列类型"
-        )
-
-    if result.repeat <= 0:
-        raise ValueError("重复次数非法")
-
-    values = (
-        result.mean_ms,
-        result.median_ms,
-        result.min_ms,
-        result.max_ms,
-    )
-
-    if any(
-        not math.isfinite(value)
-        or value < 0
-        for value in values
-    ):
-        raise ValueError(
-            "耗时数据必须为有限非负数"
-        )
-
-    if not (
-        result.min_ms
-        <= result.mean_ms
-        <= result.max_ms
-    ):
-        raise ValueError(
-            "平均耗时超出合法范围"
-        )
-
-    if not (
-        result.min_ms
-        <= result.median_ms
-        <= result.max_ms
-    ):
-        raise ValueError(
-            "中位数耗时超出合法范围"
-        )
-
-
-def load_benchmark_csv(
-    source: Path,
-) -> list[BenchmarkResult]:
-    """读取并验证历史实验 CSV 文件。"""
-
-    results: list[BenchmarkResult] = []
-
-    seen: set[tuple[int, str]] = set()
-
-    with source.open(
-        "r",
-        newline="",
-        encoding="utf-8-sig",
-    ) as file:
-
-        reader = csv.DictReader(file)
-
-        if not set(CSV_FIELDS).issubset(
-            reader.fieldnames or []
-        ):
-            raise ValueError(
-                "CSV 文件字段不符合实验格式"
-            )
-
-        for line_number, row in enumerate(
-            reader,
-            start=2,
-        ):
-            try:
-
-                result = BenchmarkResult(
-                    symbol_count=int(
-                        row["symbol_count"]
-                    ),
-                    queue_type=row[
-                        "queue_type"
-                    ].strip(),
-                    repeat=int(row["repeat"]),
-                    mean_ms=float(
-                        row["mean_ms"]
-                    ),
-                    median_ms=float(
-                        row["median_ms"]
-                    ),
-                    min_ms=float(
-                        row["min_ms"]
-                    ),
-                    max_ms=float(
-                        row["max_ms"]
-                    ),
-                )
-
-                validate_result(result)
-
-            except (
-                ValueError,
-                TypeError,
-                AttributeError,
-            ) as error:
-
-                raise ValueError(
-                    f"CSV 第 {line_number} 行："
-                    f"{error}"
-                ) from error
-
-            key = (
-                result.symbol_count,
-                result.queue_type,
-            )
-
-            if key in seen:
-
-                raise ValueError(
-                    f"CSV 第 {line_number} 行"
-                    "包含重复实验记录"
-                )
-
-            seen.add(key)
-
-            results.append(result)
-
-    if not results:
-
-        raise ValueError(
-            "CSV 文件没有有效实验数据"
-        )
-
-    sizes = {
-        row.symbol_count
-        for row in results
-    }
-
-    for size in sizes:
-
-        group = [
-            row
-            for row in results
-            if row.symbol_count == size
-        ]
-
-        if {
-            row.queue_type
-            for row in group
-        } != set(QUEUE_TYPES):
-
-            raise ValueError(
-                f"{size} 种符号缺少完整的队列数据"
-            )
-
-        if len({
-            row.repeat
-            for row in group
-        }) != 1:
-
-            raise ValueError(
-                f"{size} 种符号的重复次数不一致"
-            )
-
-    return results
-
-
-def save_benchmark_csv(
-    target: Path,
-    results: list[BenchmarkResult],
-) -> None:
-    """保存实验数据，不覆盖已有文件。"""
-
-    with target.open(
-        "x",
-        newline="",
-        encoding="utf-8-sig",
-    ) as file:
-
-        writer = csv.writer(file)
-
-        writer.writerow(CSV_FIELDS)
-
-        for result in results:
-
-            writer.writerow([
-                result.symbol_count,
-                result.queue_type,
-                result.repeat,
-                result.mean_ms,
-                result.median_ms,
-                result.min_ms,
-                result.max_ms,
-            ])
-
-
 # ==================== 后台实验线程 ====================
 
 
 class BenchmarkWorker(QThread):
-    """在后台线程执行真实建树性能实验。"""
+    """调用公共业务服务执行后台性能实验。"""
 
     progress = Signal(int)
     message = Signal(str)
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(
-        self,
-        mode: str,
-        repeat: int,
-        source: Path | None = None,
-    ) -> None:
-
+    def __init__(self, mode: str, repeat: int, source: Path | None = None) -> None:
         super().__init__()
-
         self.mode = mode
         self.repeat = repeat
         self.source = source
 
     def run(self) -> None:
-        """执行实验并通过信号返回结果。"""
-
+        """执行实验并通过 Qt 信号返回结果。"""
         try:
-
-            self.succeeded.emit(
-                self._benchmark()
-            )
-
+            if self.mode == "multi":
+                results = benchmark_multi(
+                    repeat=self.repeat,
+                    progress=self.progress.emit,
+                    message=self.message.emit,
+                )
+            elif self.mode == "file":
+                if self.source is None:
+                    raise ValueError("未指定实验文件")
+                results = benchmark_file(
+                    source=self.source,
+                    repeat=self.repeat,
+                    progress=self.progress.emit,
+                    message=self.message.emit,
+                )
+            else:
+                raise ValueError("未知的实验模式")
+            self.succeeded.emit(results)
         except Exception as error:
-
             self.failed.emit(str(error))
-
-    def _prepare_datasets(
-        self,
-    ) -> list[dict[int, int]]:
-        """生成或读取实验频率表。"""
-
-        if self.mode == "multi":
-
-            rng = random.Random(
-                RANDOM_SEED
-            )
-
-            return [
-                generate_frequencies(
-                    size,
-                    rng,
-                )
-                for size in SYMBOL_SIZES
-            ]
-
-        if self.mode == "file":
-
-            if self.source is None:
-
-                raise ValueError(
-                    "未指定实验文件"
-                )
-
-            data = read_text(self.source)
-
-            if not data:
-
-                raise ValueError(
-                    "空文件没有实际建树过程，"
-                    "请选择非空文本文件"
-                )
-
-            return [
-                dict(Counter(data))
-            ]
-
-        raise ValueError(
-            "未知的实验模式"
-        )
-
-    def _benchmark(
-        self,
-    ) -> list[BenchmarkResult]:
-        """完成建树计时及统计分析。"""
-
-        if self.repeat <= 0:
-
-            raise ValueError(
-                "实验次数必须大于零"
-            )
-
-        datasets = (
-            self._prepare_datasets()
-        )
-
-        results: list[BenchmarkResult] = []
-
-        total_tasks = (
-            len(datasets)
-            * len(QUEUE_TYPES)
-            * self.repeat
-        )
-
-        completed = 0
-        last_progress = -1
-
-        for freqs in datasets:
-
-            size = len(freqs)
-
-            self.message.emit(
-                f"正在测试 {size} 种符号……"
-            )
-
-            # 正式计时前进行一致性验证和预热。
-            reference = build_tree(
-                freqs,
-                "heap",
-            )
-
-            for name in QUEUE_TYPES:
-
-                root = build_tree(
-                    freqs,
-                    name,
-                )
-
-                if root != reference:
-
-                    raise RuntimeError(
-                        f"{name} 构建的哈夫曼树不一致"
-                    )
-
-            samples: dict[
-                str, list[float]
-            ] = {
-                name: []
-                for name in QUEUE_TYPES
-            }
-
-            for index in range(
-                self.repeat
-            ):
-
-                # 轮换执行顺序，减少固定顺序造成的偏差。
-                offset = (
-                    index % len(QUEUE_TYPES)
-                )
-
-                order = (
-                    QUEUE_TYPES[offset:]
-                    + QUEUE_TYPES[:offset]
-                )
-
-                for name in order:
-
-                    start = perf_counter_ns()
-
-                    root = build_tree(
-                        freqs,
-                        name,
-                    )
-
-                    elapsed = (
-                        perf_counter_ns()
-                        - start
-                    )
-
-                    samples[name].append(
-                        elapsed / 1_000_000
-                    )
-
-                    completed += 1
-
-                percent = (
-                    completed * 100
-                    // total_tasks
-                )
-
-                if percent != last_progress:
-
-                    self.progress.emit(
-                        percent
-                    )
-
-                    last_progress = percent
-
-            for name in QUEUE_TYPES:
-
-                times = samples[name]
-
-                results.append(
-                    BenchmarkResult(
-                        symbol_count=size,
-                        queue_type=name,
-                        repeat=self.repeat,
-                        mean_ms=mean(times),
-                        median_ms=median(times),
-                        min_ms=min(times),
-                        max_ms=max(times),
-                    )
-                )
-
-        return results
 
 
 # ==================== 全屏图表窗口 ====================
@@ -2570,3 +2136,4 @@ class BenchmarkPage(QWidget):
                 "导出失败",
                 str(error),
             )
+
